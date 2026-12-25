@@ -23,8 +23,9 @@ import { renderKeyExplorer } from './diagrams/key-explorer'
 import { buildKeyMap } from './theory/key-map'
 import { scaleInfo, scaleSymbol } from './theory/scales'
 import { setHistoryChangeCallback, clearHistoryWithUndo, notifyChordDetected, notifyChordReleased, renderHistory, markActiveHistoryEntry, restoreCarriedHistory, restoreEntries, rhythmText } from './history/history'
-import { addChord as songAddChord, addSection, insertChordAfter, updateChord } from './song/model'
-import { loadActiveSong, saveSong, songTabs, openSong, newSong, deleteSong, restoreSong } from './song/library'
+import { addChord as songAddChord, addSection, insertChordAfter, isBlankSong, updateChord } from './song/model'
+import { loadActiveSong, saveSong, songTabs, openSong, newSong, deleteSong, restoreSong, readSong, addSongs, onSongsChangedElsewhere } from './song/library'
+import { readSongsFile } from './song/file'
 import { showUndo, dismiss as dismissUndo } from './ui/undo'
 import { mountSong, markActiveChord, removeChordWithUndo, onPlayingChange, showPlaying } from './song/view'
 import { isSongPlaying, stopSong, type SongStep } from './song/playback'
@@ -190,6 +191,7 @@ function init() {
   wireMidiOut()
   setHistoryChangeCallback(onHistoryChange)
   restoreCarriedHistory()
+  onSongsChangedElsewhere(followOtherTab)
 
   setAudioMissedCallback(() => {
     const el = document.getElementById('audio-progress')
@@ -282,7 +284,38 @@ function makeSongHandlers() {
       showSong(open)
       if (deleted) showUndo(t('song.deleted', { title: deleted.title }), () => { restoreSong(deleted); showSong(deleted) })
     },
+    onImportSongs: (body: string) => {
+      const songs = readSongsFile(body)
+      if (!songs) return 'bad' as const
+      const added = addSongs(songs)
+      if (!added.length) return 'same' as const
+      // An empty song was only waiting for something to be written
+      const before = state.song
+      if (isBlankSong(before)) deleteSong(before.id)
+      showSong(openSong(added[0].id) ?? added[0])
+      showUndo(t('song.imported', { n: added.length }), () => {
+        for (const s of added) deleteSong(s.id)
+        showSong(openSong(before.id) ?? loadActiveSong())
+      })
+      return null
+    },
   }
+}
+
+/**
+ * Another tab changed the songs: this one takes what it wrote, or its next edit would put the
+ * old version back. The open song deleted there gives way to the one open now.
+ */
+function followOtherTab() {
+  const stored = readSong(state.song.id)
+  if (!stored) { showSong(loadActiveSong()); return }
+  const key = normalizeKey(stored.key)
+  state.song = stored
+  const has = (id: string | null) => songChords(stored).some(c => c.id === id)
+  if (!has(state.activeCursorId)) state.activeCursorId = null
+  if (state.captureTargetId && !has(state.captureTargetId)) { cancelCapture(); state.captureTargetId = null }
+  if (key !== state.activeKey) applyKey(key)
+  else renderZone3()
 }
 
 /** Puts another song on screen with its own key; cursor, capture and pending Undo reset. */

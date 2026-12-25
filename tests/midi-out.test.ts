@@ -50,14 +50,14 @@ describe('MIDI out: what is sent', () => {
     chooseOutput(null)
     sent.length = 0
     outLiveOn(60, 100, 'virtual')
-    outPreview([60, 64], 2, true)
+    outPreview([60, 64], 2)
     expect(sent).toEqual([])
   })
 })
 
 describe('MIDI out: previews', () => {
   it('a preview ends after its duration', () => {
-    outPreview([60, 64, 67], 2, true)
+    outPreview([60, 64, 67], 2)
     expect(sent).toEqual([[0x90, 60, 90], [0x90, 64, 90], [0x90, 67, 90]])
     sent.length = 0
     vi.advanceTimersByTime(2000)
@@ -65,10 +65,10 @@ describe('MIDI out: previews', () => {
   })
 
   it('a new preview cuts the previous one, and the old timer does not cut the new notes', () => {
-    outPreview([60, 64, 67], 2, true)
+    outPreview([60, 64, 67], 2)
     vi.advanceTimersByTime(1000)
     sent.length = 0
-    outPreview([60, 65, 69], 2, true)
+    outPreview([60, 65, 69], 2)
     expect(sent).toEqual([[0x80, 60, 0], [0x80, 64, 0], [0x80, 67, 0], [0x90, 60, 90], [0x90, 65, 90], [0x90, 69, 90]])
     sent.length = 0
     vi.advanceTimersByTime(1500)   // past the first preview's end
@@ -77,15 +77,8 @@ describe('MIDI out: previews', () => {
     expect(sent).toEqual([[0x80, 60, 0], [0x80, 65, 0], [0x80, 69, 0]])
   })
 
-  it('a piano-key preview does not cut what sounds', () => {
-    outPreview([60, 64, 67], 2, true)
-    sent.length = 0
-    outPreview([72], 1.5, false)
-    expect(sent).toEqual([[0x90, 72, 90]])
-  })
-
   it('a key held over a preview note keeps it when the preview ends', () => {
-    outPreview([60, 64], 2, true)
+    outPreview([60, 64], 2)
     outLiveOn(60, 100, 'virtual')
     sent.length = 0
     vi.advanceTimersByTime(2000)

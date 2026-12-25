@@ -608,6 +608,9 @@ await check('settings: sections, search, a preference applied at once, reset of 
   await page.fill('#typed-chord', 'Cmaj7')
   await page.keyboard.press('Enter')
   assert(await text('.chord-name-badge') === 'CΔ7', `style not applied: ${await text('.chord-name-badge')}`)
+  await page.reload()
+  await page.waitForFunction(() => window.UMT && window.Notae)
+  assert(await page.inputValue('#pref-chord-style') === 'symbols', 'the choice was lost on reload')
   await page.click('#btn-settings')
   await page.fill('#set-search', 'micro')
   const shown = await page.locator('.set-section:not([hidden])').evaluateAll(es => es.map(e => e.dataset.section))
@@ -1108,6 +1111,19 @@ await check('layout: × hides a panel, the ▦ menu shows it again; a preset put
   await page.click('#layout-menu [data-saved="Mine"]')
   assert(await cell('key') === null, 'saved layout')
   await page.click('#layout-menu [data-preset="standard"]')
+  // Saved over, and deleted: both with Undo
+  await page.fill('#layout-name', 'Mine')
+  await page.click('#layout-save')
+  await page.locator('.undo-btn').click()   // outside the menu: it closes
+  await page.click('#btn-layout')
+  await page.click('#layout-menu [data-saved="Mine"]')
+  assert(await cell('key') === null, 'Undo of saving over it')
+  await page.click('#layout-menu [data-delete="Mine"]')
+  assert(await page.locator('#layout-menu [data-saved="Mine"]').count() === 0, 'not deleted')
+  await page.locator('.undo-btn').click()
+  await page.click('#btn-layout')
+  assert(await page.locator('#layout-menu [data-saved="Mine"]').count() === 1, 'Undo of deleting it')
+  await page.click('#layout-menu [data-preset="standard"]')
   await page.mouse.click(5, 990)
   assert(!(await page.locator('#layout-menu').getAttribute('class')).includes('open'), 'menu open')
 })
@@ -1504,6 +1520,16 @@ await check('an unplugged port left in the list is not a device; replugged, it p
   await off([60, 64, 67])
 })
 
+await check('unplugged with a chord held, the chord goes; the notes played next are read alone', async () => {
+  await on([60, 64, 67])
+  await page.evaluate(() => window.__plug('fake-1', null))
+  assert(await page.locator('.chord-name-badge').count() === 0, 'the chord stays')
+  await page.evaluate(k => window.__plug('fake-1', k), KEYS)
+  await play([62, 65, 69])
+  assert((await text('.chord-name-badge')) === 'Dm', `read with what was held: ${await text('.chord-name-badge')}`)
+  await off([62, 65, 69])
+})
+
 await check('with another port present, the controller is used again when it comes back', async () => {
   await page.evaluate(() => window.__plug('loop', 'Loop Port'))
   await page.evaluate(() => window.__plug('fake-1', null))
@@ -1669,6 +1695,73 @@ await check('song: the form strip, a section as text, the key read from the song
   const chorus = await page.locator('.section-wrap').nth(1).locator('.chord-chip-symbol').allInnerTexts()
   assert(chorus.join(' ') === 'F G E Am', `chorus: ${chorus.join(' ')}`)
   assert((await page.locator('#mod-song .strip-block').nth(1).innerText()).includes('2'), 'the strip does not follow the bars')
+})
+
+await check('song: Esc leaves a chord as it was; Undo of a chord keeps what was written after', async () => {
+  const chips = await songChips()
+  const first = page.locator('#mod-song .chord-chip').first()
+  await first.hover()
+  await first.locator('button', { hasText: '✎' }).click()
+  await page.fill('#mod-song .chord-input', 'B7')
+  await page.keyboard.press('Escape')
+  assert((await songChips()).join(' ') === chips.join(' '), `Esc kept the edit: ${(await songChips()).join(' ')}`)
+  await first.hover()
+  await first.locator('button', { hasText: '×' }).click()
+  await page.fill('#mod-song .section-name-input >> nth=0', 'Opening')
+  await page.locator('#mod-song .section-name-input').first().blur()
+  await page.locator('.undo-btn').click()
+  assert((await songChips()).join(' ') === chips.join(' '), `Undo: ${(await songChips()).join(' ')}`)
+  assert(await page.locator('#mod-song .section-name-input').first().inputValue() === 'Opening', 'Undo took the new name back')
+})
+
+await check('songs to a file and back: added as new, with Undo; the same ones again are not; another file is refused', async () => {
+  const before = await songOptions(), chips = await songChips()
+  const [dl] = await Promise.all([page.waitForEvent('download'), songMore('Save all songs to a file')])
+  assert(dl.suggestedFilename() === 'modus-songs.json', dl.suggestedFilename())
+  const file = JSON.parse(await (await dl.createReadStream()).toArray().then(c => Buffer.concat(c).toString()))
+  const open = body => page.setInputFiles('#mod-song .song-file', { name: 'songs.json', mimeType: 'application/json', buffer: Buffer.from(body) })
+  const notice = s => page.locator('.song-notice', { hasText: s }).waitFor({ timeout: 5000 })
+  await open('{"x":1}'); await notice('not a Modus songs file')
+  await open(JSON.stringify(file)); await notice('already here')
+  assert((await songOptions()).length === before.length, 'the same songs were added again')
+  const song = file.songs.find(s => s.sections[0]?.name === 'Opening')
+  await open(JSON.stringify({ ...file, songs: [{ ...song, title: '<img src=x onerror=alert(1)>' }] }))
+  await page.locator('.undo-toast', { hasText: 'Songs added: 1' }).waitFor({ timeout: 5000 })
+  assert(await page.locator('.song-title-input').inputValue() === '<img src=x onerror=alert(1)>', 'the song added is not open')
+  assert((await songChips()).join(' ') === chips.join(' '), `chords: ${(await songChips()).join(' ')}`)
+  await page.locator('.undo-btn').click()
+  assert((await songOptions()).join() === before.join(), `after Undo: ${(await songOptions()).join()}`)
+  assert((await songChips()).join(' ') === chips.join(' '), 'Undo did not come back to the song')
+})
+
+await check('two tabs: each follows the songs of the other, and neither writes over them', async () => {
+  // Opened from the page it takes a copy of its sessionStorage, whose mark keeps the songs from being cleared
+  const [other] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => { window.open(location.href) })])
+  await other.waitForSelector('#mod-song .chord-chip')
+  const name = p => p.locator('#mod-song .section-name-input').first()
+  await name(other).fill('From the other tab')
+  await name(other).blur()
+  await page.waitForFunction(() => document.querySelector('#mod-song .section-name-input')?.value === 'From the other tab', null, { timeout: 5000 })
+  const title = await page.locator('.song-title-input').inputValue()
+  await page.fill('.song-title-input', 'Both')
+  await page.locator('.song-title-input').blur()
+  await other.waitForFunction(() => document.querySelector('.song-title-input')?.value === 'Both', null, { timeout: 5000 })
+  assert(await name(other).inputValue() === 'From the other tab', 'the edit of the other tab was lost')
+  await page.fill('.song-title-input', title)
+  await page.locator('.song-title-input').blur()
+  await other.close()
+})
+
+await check('storage full: the song says it is not saved, goes on, and is saved once there is room', async () => {
+  const title = await page.locator('.song-title-input').inputValue()
+  await page.evaluate(() => { window.__set = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError') } })
+  await page.fill('.song-title-input', 'No room')
+  await page.locator('.song-title-input').blur()
+  assert(await page.locator('.song-unsaved').count() === 1, 'nothing says it')
+  await page.evaluate(() => { Storage.prototype.setItem = window.__set })
+  await page.fill('.song-title-input', title)
+  await page.locator('.song-title-input').blur()
+  assert(await page.locator('.song-unsaved').count() === 0, 'still said after saving')
 })
 
 await check('song playback: ▶ plays the song at its tempo, the chart and the detector follow, ■ and the end stop it', async () => {
@@ -1944,6 +2037,25 @@ await check('theme: follows the system, light from Settings without a reload, di
 
 await check('no errors after switching languages and themes', async () => {
   assert(page.errors.length === 0, page.errors.join(' | '))
+})
+
+await check('storage blocked: the app opens and works, and says the song is not saved', async () => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'en-US' })
+  await context.addInitScript(FAKE_MIDI)
+  await context.addInitScript(() => { for (const s of ['localStorage', 'sessionStorage']) Object.defineProperty(window, s, { get() { throw new DOMException('blocked', 'SecurityError') } }) })
+  const p = await context.newPage()
+  const errors = []
+  p.on('pageerror', e => errors.push(e.message))
+  await p.goto(URL_)
+  await p.waitForFunction(() => window.UMT && window.Notae && window.ABCJS)
+  await p.keyboard.press('h')   // Hold: its mode is stored
+  await p.keyboard.press('h')
+  await p.fill('.song-title-input', 'Kept in the page')
+  await p.locator('.song-title-input').blur()
+  const r = await p.evaluate(() => ({ tabs: [...document.querySelectorAll('.song-tab[data-song-id]')].map(e => e.textContent), said: document.querySelectorAll('.song-unsaved').length }))
+  await context.close()
+  assert(!errors.length, errors.join(' | '))
+  assert(r.tabs.join() === 'Kept in the page' && r.said === 1, JSON.stringify(r))
 })
 
 await check('without the soundfont-player script the app still renders, audio in error', async () => {

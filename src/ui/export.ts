@@ -45,7 +45,8 @@ export function diagramSvg(target: ExportTarget): { svg: string; width: number; 
   return { svg: new XMLSerializer().serializeToString(copy), width, height }
 }
 
-function download(blob: Blob, name: string) {
+/** Hands a file to the browser to save. */
+export function download(blob: Blob, name: string) {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
   a.download = name

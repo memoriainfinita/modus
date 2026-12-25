@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { addSection } from '../src/song/model'
-import { listSongs, loadActiveSong, saveSong, openSong, newSong, deleteSong, restoreSong } from '../src/song/library'
+import { addSection, replaceSectionProgression, updateSection } from '../src/song/model'
+import { listSongs, loadActiveSong, saveSong, openSong, newSong, deleteSong, restoreSong, songTabs, savedSongs, addSongs, songsUnsaved, onSongsChangedElsewhere } from '../src/song/library'
+import { songsFile, songsFileName, readSongsFile, songContent } from '../src/song/file'
 
 beforeEach(() => localStorage.clear())
 
@@ -92,5 +93,99 @@ describe('song library: several songs', () => {
     const song = loadActiveSong()
     saveSong({ ...song, title: 'Renamed' })
     expect(listSongs()[0].title).toBe('Renamed')
+  })
+})
+
+const written = (title: string, bars: string[][]) => {
+  const s = addSection({ ...loadActiveSong(), title, key: 'A Minor', tempo: 90 }, 'Verse', 'verse')
+  return updateSection(replaceSectionProgression(s, s.sections[0].id, bars), s.sections[0].id, { repeatCount: 2 })
+}
+
+describe('song library: storage blocked or full', () => {
+  it('the songs go on working in the page, say they are not saved, and are stored once they can be', () => {
+    const real = Storage.prototype.setItem
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError') })
+    const song = { ...loadActiveSong(), title: 'Mine' }
+    expect(() => saveSong(song)).not.toThrow()
+    expect(songsUnsaved()).toBe(true)
+    expect(loadActiveSong().title).toBe('Mine')
+    expect(songTabs().map(m => m.title)).toEqual(['Mine'])
+    spy.mockImplementation(real)
+    spy.mockRestore()
+    expect(localStorage.length).toBe(0)
+    saveSong({ ...song, title: 'Mine, later' })
+    expect(songsUnsaved()).toBe(false)
+    expect(JSON.parse(localStorage.getItem(`modus-song:${song.id}`)!).title).toBe('Mine, later')
+  })
+
+  it('storage that cannot even be read does not stop the page', () => {
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('blocked', 'SecurityError') })
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('blocked', 'SecurityError') })
+    const song = loadActiveSong()
+    expect(songTabs().map(m => m.id)).toEqual([song.id])
+    get.mockRestore(); set.mockRestore()
+    deleteSong(song.id)
+  })
+})
+
+describe('song library: another tab', () => {
+  it('calls back once for the writes of one change, and not for other keys', () => {
+    vi.useFakeTimers()
+    const heard = vi.fn()
+    onSongsChangedElsewhere(heard)
+    const fire = (key: string) => window.dispatchEvent(new StorageEvent('storage', { key }))
+    fire('layout')
+    vi.advanceTimersByTime(200)
+    expect(heard).not.toHaveBeenCalled()
+    fire('modus-song:x'); fire('modus-songs')
+    vi.advanceTimersByTime(200)
+    expect(heard).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
+  })
+})
+
+describe('songs in a file', () => {
+  it('come back whole, as new songs; the same file again adds nothing', () => {
+    const song = written('Tune', [['Am', 'Cb7'], [], ['F']])
+    song.sections[0].measures[0].chords[0].notes = ['A3', 'C4', 'E4']
+    saveSong(song)
+    const body = songsFile(savedSongs())
+    expect(addSongs(readSongsFile(body)!)).toHaveLength(0)
+    localStorage.clear()
+    const [back] = addSongs(readSongsFile(body)!)
+    expect(back.id).not.toBe(song.id)
+    expect(songContent(openSong(back.id)!)).toBe(songContent(song))
+    expect(back.sections[0].measures.map(m => m.chords.map(c => [c.symbol, c.valid, c.notes]))).toEqual(
+      [[['Am', true, ['A3', 'C4', 'E4']], ['Cb7', true, undefined]], [], [['F', true, undefined]]])
+  })
+
+  it('a song changed since the file was saved is not written over', () => {
+    const song = written('Tune', [['Am']])
+    saveSong(song)
+    const body = songsFile(savedSongs())
+    saveSong({ ...song, title: 'Tune, changed' })
+    addSongs(readSongsFile(body)!)
+    expect(songTabs().map(m => m.title)).toEqual(['Tune, changed', 'Tune'])
+  })
+
+  it('anything else is refused, and what a file says wrong is put right', () => {
+    for (const bad of ['', 'not json', 'null', '{}', '{"app":"modus","kind":"settings","data":{}}', '{"app":"modus","kind":"songs","songs":[]}', '{"app":"modus","kind":"songs","songs":[{"title":"x"}]}'])
+      expect(readSongsFile(bad), bad).toBeNull()
+    const [song] = readSongsFile(JSON.stringify({ app: 'modus', kind: 'songs', songs: [{ id: 'x"]', title: 7, key: 'H Major', tempo: 9999, beatsPerBar: 'a', sections: [
+      null, { id: 'x"]', name: null, color: 'url(x)', repeatCount: -3, measures: [] }, { color: 'verse', measures: [{ chords: [{ symbol: 'Zz' }, { symbol: 3 }, { symbol: 'C', notes: ['C4', 'x', 1] }] }] },
+    ] }] }))!
+    expect(song).toMatchObject({ schemaVersion: 2, title: '', key: null, tempo: 240 })
+    expect(song.beatsPerBar).toBeUndefined()
+    expect(song.id).not.toBe('x"]')
+    expect(song.sections).toHaveLength(2)
+    expect(song.sections[0]).toMatchObject({ name: '', color: 'custom', repeatCount: 1, collapsed: false })
+    expect(song.sections[0].measures).toHaveLength(1)
+    expect(song.sections[1].measures[0].chords.map(c => [c.symbol, c.valid, c.notes])).toEqual([['Zz', false, undefined], ['C', true, ['C4']]])
+  })
+
+  it('the file is named after the song', () => {
+    expect(songsFileName('AC/DC: "Más" ñ')).toBe('AC DC Más ñ.modus.json')
+    expect(songsFileName('  ')).toBe('song.modus.json')
+    expect(songsFileName()).toBe('modus-songs.json')
   })
 })

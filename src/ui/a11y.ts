@@ -97,13 +97,6 @@ export function onLongPress(el: HTMLElement, fn: () => void) {
   el.addEventListener('click', e => { if (fired) { e.preventDefault(); e.stopImmediatePropagation(); fired = false } }, true)
 }
 
-/** A menu button tells whether its menu is open (the menu opens and closes by its `open` class). */
-export function syncExpanded(button: HTMLElement, menu: HTMLElement) {
-  const sync = () => button.setAttribute('aria-expanded', String(menu.classList.contains('open')))
-  sync()
-  new MutationObserver(sync).observe(menu, { attributes: true, attributeFilter: ['class'] })
-}
-
 /** Whether a key press belongs to the focused control (a button takes Enter and Space). */
 export function keyBelongsToControl(e: KeyboardEvent): boolean {
   // Element, not HTMLElement: the circle's segments are SVG

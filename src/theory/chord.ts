@@ -4,8 +4,6 @@
 
 import { color } from '../ui/theme'
 
-export type ChordFamily = 'major' | 'minor' | 'dominant' | 'diminished' | 'half-diminished' | 'augmented' | 'sus'
-
 export type HarmonicFunction = 'T' | 'S' | 'D' | 'unknown'
 
 /** The colour of the chord before, drawn next to this one, in the theme shown. */
@@ -44,23 +42,6 @@ export function isKnownChord(symbol: string | null | undefined): symbol is strin
 /** "CM" → "C" ("CM/E" → "C/E"). UMT stopped returning "CM" in 6750e23; a name typed that way still needs it. */
 export function normalizeChordName(name: string): string {
   return name.replace(/^([A-G][b#]*)M(?=\/|$)/, '$1')
-}
-
-/** Broad chord family from the UMT interval set (12-TET steps above the root). */
-export function chordFamily(symbol: string | null | undefined): ChordFamily | null {
-  const chord = tryParseChord(symbol)
-  if (!chord) return null
-  const pcs = new Set<number>((chord.intervalsInSteps ?? []).map((s: number) => ((s % 12) + 12) % 12))
-  if (pcs.has(4)) {
-    if (pcs.has(8) && !pcs.has(7)) return 'augmented'
-    return pcs.has(10) ? 'dominant' : 'major'
-  }
-  if (pcs.has(3)) {
-    if (pcs.has(6) && !pcs.has(7)) return pcs.has(10) ? 'half-diminished' : 'diminished'
-    return 'minor'
-  }
-  if (pcs.has(5) || pcs.has(2)) return 'sus'
-  return null
 }
 
 /** Note names with octave (e.g. "C4") of the chord, each named by its interval above the root (Cm7b5: C Eb Gb Bb); [] when unparseable. */

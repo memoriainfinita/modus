@@ -4,15 +4,17 @@ import {
   createSong, isBlankSong, addSection, removeSection, updateSection, duplicateSection,
   addMeasure, removeMeasure, addChord, updateChord, removeChord, duplicateChord,
   moveChordToPosition, reorderSections, computeMeasureNumbers, parseProgressionMeasures, appendProgression,
-  computeDegree, isBorrowedChord, transposeSong, transposeKey, detectForm,
+  computeDegree, isBorrowedChord, transposeSong, transposeKey, detectForm, restoreRemoved,
   replaceSectionProgression, sectionAsText,
 } from './model'
 import { romanInKey } from '../detector/analyzer'
 import { wirePopover, closePopover, isPopoverOpen } from '../ui/popover'
-import { saveSong, type SongMeta } from './library'
-import { makeActivatable } from '../ui/a11y'
+import { saveSong, savedSongs, songsUnsaved, type SongMeta } from './library'
+import { songsFile, songsFileName } from './file'
+import { download } from '../ui/export'
+import { announce, makeActivatable } from '../ui/a11y'
 import { escapeHtml } from '../ui/html'
-import { showUndo } from '../ui/undo'
+import { showUndo, dismiss as dismissUndo } from '../ui/undo'
 import { readTypedChord, isKnownChord, chordNoteNames } from '../theory/chord'
 import { songSchedule, playSchedule, stopSong, isSongPlaying, songTempo, songBeats, TEMPO_RANGE, BEATS_RANGE, type SongStep } from './playback'
 import { t, chordLabel, keyLabel } from '../i18n/i18n'
@@ -40,6 +42,8 @@ type SongEventHandlers = {
   onOpenSong: (id: string) => void
   onNewSong: () => void
   onDeleteSong: () => void
+  /** The text of a file picked: its songs are added; what went wrong, when nothing was */
+  onImportSongs: (body: string) => 'bad' | 'same' | null
 }
 
 let _song: Song = createSong()
@@ -67,23 +71,19 @@ function showNotice(msg: string, type: 'info' | 'warn' = 'info') {
   window.setTimeout(() => div.remove(), 5000)
 }
 
-/** Applies a destructive change at once and offers Undo back to the song before it. */
-function applyWithUndo(next: Song, message: string) {
+/** Takes the section, bar or chord `id` out at once and offers Undo: it goes back where it was, and what was edited since stays. */
+function applyWithUndo(next: Song, id: string, message: string) {
   const before = _song
   _song = next
   saveSong(_song)
   _handlers?.onSongChange(_song)
-  showUndo(message, () => {
-    _song = before
-    saveSong(before)
-    _handlers?.onSongChange(before)
-  })
+  showUndo(message, () => commit(restoreRemoved(_song, before, id)))
 }
 
 /** Removes a chord from the song, with Undo. */
 export function removeChordWithUndo(chordId: string) {
   const chord = _song.sections.flatMap(s => s.measures.flatMap(m => m.chords)).find(c => c.id === chordId)
-  if (chord) applyWithUndo(removeChord(_song, chordId), t('chord.removed', { chord: chord.symbol ? chordLabel(chord.symbol) : t('chord.generic') }))
+  if (chord) applyWithUndo(removeChord(_song, chordId), chordId, t('chord.removed', { chord: chord.symbol ? chordLabel(chord.symbol) : t('chord.generic') }))
 }
 
 export function mountSong(container: HTMLElement, song: Song, handlers: SongEventHandlers) {
@@ -182,10 +182,27 @@ function commit(song: Song) {
   _handlers?.onSongChange(_song)
 }
 
+let _unsavedSaid = false
+
+function saveSongsFile(songs: Song[], title?: string) {
+  download(new Blob([songsFile(songs)], { type: 'application/json' }), songsFileName(title))
+}
+
 // The song's head: its name (the list of songs beside it), what it is (key, bars, form), and
 // three ways in: + Section, Paste chords and ⋯ (new song, transpose, export, delete)
 function buildSongDOM(song: Song, h: SongEventHandlers): HTMLElement {
   const root = el('div', 'song-root')
+  // The browser stores nothing more: said while it lasts, with the way to keep the work
+  const unsaved = songsUnsaved() && !isBlankSong(song)
+  if (unsaved) {
+    const warning = el('div', 'song-notice warn song-unsaved')
+    const save = el('button', 'song-btn', t('song.saveAll'))
+    save.addEventListener('click', () => saveSongsFile(savedSongs()))
+    warning.append(el('span', '', t('song.unsaved')), save)
+    root.appendChild(warning)
+    if (!_unsavedSaid) announce(t('song.unsaved'))
+  }
+  _unsavedSaid = unsaved
   const header = el('div', 'song-header')
 
   const titleInput = el('input', 'song-title-input')
@@ -257,15 +274,24 @@ function buildSongDOM(song: Song, h: SongEventHandlers): HTMLElement {
     <div class="menu-chips">${Array.from({ length: 11 }, (_, i) =>
       `<button class="menu-chip" data-transpose="${i + 1}" title="${escapeHtml(t('song.transpose.title'))}">${escapeHtml(t('song.transpose.step', { n: i + 1 }))}</button>`).join('')}</div>
     <button class="choice-row" data-act="export" title="${escapeHtml(t('song.export.title'))}">${escapeHtml(t('song.export'))}</button>
+    <button class="choice-row" data-act="save" title="${escapeHtml(t('song.saveFile.title'))}">${escapeHtml(t('song.saveFile'))}</button>
+    ${h.songs.length > 1 ? `<button class="choice-row" data-act="save-all">${escapeHtml(t('song.saveAll'))}</button>` : ''}
+    <button class="choice-row" data-act="open" title="${escapeHtml(t('song.openFile.title'))}">${escapeHtml(t('song.openFile'))}</button>
     <button class="choice-row song-danger" data-act="delete" title="${escapeHtml(t('song.delete.title'))}">${escapeHtml(t('song.delete'))}</button>`
   moreMenu.addEventListener('click', e => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button')
     if (!b) return
     closePopover()
     const n = Number(b.dataset.transpose)
-    if (n) commit(transposeSong(_song, n, h.activeKey ? transposeKey(h.activeKey, n) : undefined))
+    if (n) {
+      dismissUndo()   // what was removed would come back in the old key
+      commit(transposeSong(_song, n, h.activeKey ? transposeKey(h.activeKey, n) : undefined))
+    }
     else if (b.dataset.act === 'new') { if (!isBlankSong(_song)) h.onNewSong() }
     else if (b.dataset.act === 'delete') h.onDeleteSong()
+    else if (b.dataset.act === 'save') saveSongsFile([_song], _song.title)
+    else if (b.dataset.act === 'save-all') saveSongsFile(savedSongs())
+    else if (b.dataset.act === 'open') openFile.click()
     else if (b.dataset.act === 'export') {
       const printWin = window.open('', '_blank')
       if (!printWin) { showNotice(t('song.popupBlocked'), 'warn'); return }
@@ -274,7 +300,18 @@ function buildSongDOM(song: Song, h: SongEventHandlers): HTMLElement {
       printWin.print()
     }
   })
-  moreAnchor.append(moreBtn, moreMenu)
+  const openFile = el('input', 'song-file')
+  openFile.type = 'file'
+  openFile.accept = 'application/json,.json'
+  openFile.hidden = true
+  openFile.addEventListener('change', async () => {
+    const file = openFile.files?.[0]
+    if (!file) return
+    const problem = _handlers?.onImportSongs(await file.text().catch(() => ''))
+    if (problem) showNotice(t(problem === 'bad' ? 'song.openFile.bad' : 'song.openFile.same'), problem === 'bad' ? 'warn' : 'info')
+    openFile.value = ''   // the same file may be picked again
+  })
+  moreAnchor.append(moreBtn, moreMenu, openFile)
   wirePopover(moreMenu, [moreBtn])
 
   // ▶ / ■, and the tempo and bar it plays at, edited in a small menu
@@ -480,7 +517,7 @@ function buildSectionDOM(section: Section, h: SongEventHandlers, measureNums: Ma
   swatch.addEventListener('click', e => { e.stopPropagation(); openColorPicker(swatch, section) })
   const dupBtn = makeSmallBtn('⧉', () => commit(duplicateSection(_song, section.id)))
   dupBtn.title = t('section.duplicate.title')
-  const delBtn = makeSmallBtn('×', () => applyWithUndo(removeSection(_song, section.id), t('section.deleted', { name: section.name })))
+  const delBtn = makeSmallBtn('×', () => applyWithUndo(removeSection(_song, section.id), section.id, t('section.deleted', { name: section.name })))
   delBtn.title = t('section.delete.title')
   delBtn.classList.add('song-danger')
   tools.append(swatch, repeatControl(section), dupBtn, delBtn)
@@ -644,7 +681,7 @@ function buildMeasureDOM(measure: Measure, section: Section, h: SongEventHandler
 
   const sectionObj = _song.sections.find(s => s.id === section.id)
   if (sectionObj && sectionObj.measures.length > 1) {
-    const delMBtn = makeSmallBtn('×', () => applyWithUndo(removeMeasure(_song, section.id, measure.id), t('measure.deleted', { n: measureNum })))
+    const delMBtn = makeSmallBtn('×', () => applyWithUndo(removeMeasure(_song, section.id, measure.id), measure.id, t('measure.deleted', { n: measureNum })))
     delMBtn.title = t('measure.delete.title')
     delMBtn.classList.add('measure-del', 'song-danger')
     wrap.appendChild(delMBtn)
@@ -673,27 +710,23 @@ function buildChordChip(chord: SongChord, section: Section, measure: Measure, h:
     input.className = 'chord-input'
     input.placeholder = 'Am7'
 
-    const prevValue = chord.symbol
-
+    // Taking the field out of the page blurs it in Chrome: once it is settled, by Enter or Esc,
+    // the blur must not write it again
+    let done = false
+    const settle = (next: Song) => {
+      if (done) return
+      done = true
+      _song = next
+      saveSong(_song); h.onSongChange(_song)
+    }
     const confirmInput = () => {
       const val = readTypedChord(input.value)
-      if (val) {
-        _song = updateChord(_song, chord.id, val)
-      } else {
-        _song = removeChord(_song, chord.id)
-      }
-      saveSong(_song); h.onSongChange(_song)
+      settle(val ? updateChord(_song, chord.id, val) : removeChord(_song, chord.id))
     }
 
     input.addEventListener('keydown', e => {
       if (e.key === 'Enter') { e.preventDefault(); confirmInput() }
-      if (e.key === 'Escape') {
-        if (!prevValue) _song = removeChord(_song, chord.id)
-        saveSong(_song); h.onSongChange(_song)
-      }
-      if (e.key === 'Backspace' && input.value === '') {
-        _song = removeChord(_song, chord.id); saveSong(_song); h.onSongChange(_song)
-      }
+      if (e.key === 'Escape' || (e.key === 'Backspace' && input.value === '')) settle(removeChord(_song, chord.id))
     })
     input.addEventListener('blur', confirmInput)
     wrap.appendChild(input)
@@ -727,7 +760,10 @@ function buildChordChip(chord: SongChord, section: Section, measure: Measure, h:
     input.className = 'chord-input'
     input.value = chord.symbol
 
+    let done = false   // as above: Esc rebuilds the chip, and Chrome's blur would keep the edit
     const commit = () => {
+      if (done) return
+      done = true
       const symbol = readTypedChord(input.value) || prevVal
       // A stored voicing belongs to the old symbol — drop it when the symbol changes.
       _song = updateChord(_song, chord.id, symbol, symbol === prevVal ? notesState : undefined)
@@ -735,7 +771,7 @@ function buildChordChip(chord: SongChord, section: Section, measure: Measure, h:
     }
     input.addEventListener('keydown', e => {
       if (e.key === 'Enter') commit()
-      if (e.key === 'Escape') h.onSongChange(_song)
+      if (e.key === 'Escape') { done = true; h.onSongChange(_song) }
     })
     input.addEventListener('blur', commit)
     editWrap.appendChild(input)

@@ -5,7 +5,7 @@ import {
   removeChord, removeSection, updateSection, transposeSong,
   parseProgressionText, computeMeasureNumbers, duplicateSection,
   insertChordAfter, updateChord, duplicateChord,
-  moveChordToPosition, reorderSections, reorderChordInMeasure,
+  moveChordToPosition, reorderSections, restoreRemoved,
   computeDegree, isBorrowedChord, transposeKey, withoutEmptyChords, parseProgressionMeasures, appendProgression,
   replaceSectionProgression, sectionAsText,
 } from '../src/song/model'
@@ -323,30 +323,6 @@ describe('reorderSections', () => {
   })
 })
 
-// ─── reorderChordInMeasure ────────────────────────────────────────────────────
-
-describe('reorderChordInMeasure', () => {
-  it('moves chord before target', () => {
-    let s = songWithChords() // Cmaj7 Am7 F
-    const chords = s.sections[0].measures[0].chords
-    const fId = chords[2].id
-    const am7Id = chords[1].id
-    s = reorderChordInMeasure(s, fId, am7Id, true)
-    const updated = s.sections[0].measures[0].chords
-    expect(updated.map(c => c.symbol)).toEqual(['Cmaj7', 'F', 'Am7'])
-  })
-
-  it('moves chord after target', () => {
-    let s = songWithChords() // Cmaj7 Am7 F
-    const chords = s.sections[0].measures[0].chords
-    const cmaj7Id = chords[0].id
-    const am7Id = chords[1].id
-    s = reorderChordInMeasure(s, cmaj7Id, am7Id, false)
-    const updated = s.sections[0].measures[0].chords
-    expect(updated.map(c => c.symbol)).toEqual(['Am7', 'Cmaj7', 'F'])
-  })
-})
-
 // ─── transposeSong ────────────────────────────────────────────────────────────
 
 describe('transposeSong', () => {
@@ -569,5 +545,81 @@ describe('a section written as text', () => {
   it('an empty text leaves one empty measure', () => {
     const { song, sectionId } = withChords()
     expect(replaceSectionProgression(song, sectionId, []).sections[0].measures).toHaveLength(1)
+  })
+})
+
+describe('text and empty measures', () => {
+  const withBars = (bars: string[][]) => {
+    const s = addSection(createSong(), 'A', 'verse')
+    return replaceSectionProgression(s, s.sections[0].id, bars).sections[0]
+  }
+
+  it.each([
+    [[['Am'], [], ['C', 'G']], 'Am | | C G'],
+    [[[], ['Am'], []], '| | Am | |'],
+    [[['Am'], [], []], '| Am | | |'],
+    [[[], []], '| | |'],
+    [[['Am'], ['F']], 'Am | F'],
+    [[['Am']], 'Am'],
+  ])('%j is written %s, and read back the same', (bars, text) => {
+    expect(sectionAsText(withBars(bars))).toBe(text)
+    expect(parseProgressionMeasures(text)).toEqual(bars)
+  })
+
+  it('a section with one empty measure is an empty text', () => {
+    expect(sectionAsText(withBars([]))).toBe('')
+    expect(parseProgressionMeasures('')).toEqual([])
+  })
+
+  it('a chart framed line by line has no measure between its lines', () => {
+    expect(parseProgressionMeasures('| Am | G |\n| C | F |')).toEqual([['Am'], ['G'], ['C'], ['F']])
+    expect(parseProgressionMeasures('|')).toEqual([])
+  })
+})
+
+describe('transposeSong — every way to write a root', () => {
+  it.each([
+    ['Cbmaj7', 'Dbmaj7'], ['E#m', 'Gm'], ['Fb', 'Gb'], ['B#dim7', 'Ddim7'], ['Bbb', 'B'], ['F##7', 'A7'],
+    ['C/Fb', 'D/Gb'], ['Cb5', 'Db5'], ['C6/9', 'D6/9'],
+  ])('%s up a tone is %s', (from, to) => {
+    const s = addSection(createSong(), 'A', 'verse')
+    const song = replaceSectionProgression(s, s.sections[0].id, [[from]])
+    expect(transposeSong(song, 2).sections[0].measures[0].chords[0].symbol).toBe(to)
+  })
+})
+
+describe('restoreRemoved (Undo)', () => {
+  const songOf = (...sections: string[][][]) => sections.reduce((s, bars, i) => {
+    const next = addSection(s, String(i), 'verse')
+    return replaceSectionProgression(next, next.sections[i].id, bars)
+  }, createSong())
+  const read = (s: ReturnType<typeof songOf>) => s.sections.map(x => sectionAsText(x)).join(' / ')
+
+  it('a chord goes back where it was, with what was written since', () => {
+    const before = songOf([['C', 'F', 'G'], ['Am']])
+    const [bar, second] = before.sections[0].measures
+    let now = removeChord(before, bar.chords[1].id)
+    now = addChord(now, before.sections[0].id, second.id, 'Dm')
+    expect(read(restoreRemoved(now, before, bar.chords[1].id))).toBe('C F G | Am Dm')
+  })
+
+  it('so do a bar and a section, the first one too', () => {
+    const before = songOf([['C'], ['F'], ['G']], [['Am']])
+    const [a, b] = before.sections
+    const noBar = { ...addMeasure(removeMeasure(before, a.id, a.measures[0].id), a.id), title: 'New' }
+    const back = restoreRemoved(noBar, before, a.measures[0].id)
+    expect(back.title).toBe('New')
+    expect(read(back)).toBe('| C | F | G | | / Am')
+    expect(read(restoreRemoved(addSection(removeSection(before, a.id), 'x', 'custom'), before, a.id))).toBe('C | F | G / Am / ')
+    expect(read(restoreRemoved(removeSection(before, b.id), before, b.id))).toBe('C | F | G / Am')
+  })
+
+  it('a chord whose bar is gone goes to the last of its section; without the section, nothing changes', () => {
+    const before = songOf([['C'], ['F', 'G']], [['Am']])
+    const g = before.sections[0].measures[1].chords[1].id
+    const oneBar = replaceSectionProgression(before, before.sections[0].id, [['C']])
+    expect(read(restoreRemoved(oneBar, before, g))).toBe('C G / Am')
+    const gone = removeSection(before, before.sections[0].id)
+    expect(restoreRemoved(gone, before, g)).toEqual(gone)
   })
 })

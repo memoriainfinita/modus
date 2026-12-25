@@ -11,6 +11,7 @@ import { ANALYSIS_FIELD_KEYS, fieldTooltip, fieldLabel, rowLabel } from '../dete
 import type { AnalysisFieldKey } from '../detector/analysis-panel'
 import { loadBool, loadJSON, save } from './storage'
 import { escapeHtml } from './html'
+import { showUndo, dismiss as dismissUndo } from './undo'
 import { fitSvg } from './fit'
 import { announce } from './a11y'
 import { buildSettings } from './settings'
@@ -51,7 +52,7 @@ const layoutListeners: (() => void)[] = []
 
 function loadSavedLayouts(): Record<string, Grid> {
   const raw = loadJSON<unknown>('layouts', {})
-  const out: Record<string, Grid> = {}
+  const out: Record<string, Grid> = Object.create(null)   // a layout may be called "constructor"
   if (raw && typeof raw === 'object') {
     for (const [name, value] of Object.entries(raw)) {
       const g = parseGrid(value, MODULE_IDS)
@@ -698,9 +699,9 @@ function wireLayoutMenu() {
     if (preset) applyPreset(preset)
     else if (saved !== undefined && savedLayouts[saved]) setGrid(savedLayouts[saved].map(c => ({ ...c })))
     else if (del !== undefined) {
-      delete savedLayouts[del]
-      save('layouts', savedLayouts)
-      renderLayoutMenu()
+      const was = savedLayouts[del]
+      storeLayout(del, null)
+      if (was) showUndo(t('layout.deleted', { name: del }), () => storeLayout(del, was))
     }
     else if (el.id === 'layout-save') saveCurrentAs()
   })
@@ -742,7 +743,16 @@ function saveCurrentAs() {
   const input = document.getElementById('layout-name') as HTMLInputElement | null
   const name = input?.value.trim()
   if (!name) { input?.classList.add('invalid'); return }
-  savedLayouts[name] = grid.map(c => ({ ...c }))
+  const was = savedLayouts[name]
+  dismissUndo()   // an Undo still on offer would write over what is saved now
+  storeLayout(name, grid.map(c => ({ ...c })))
+  if (was) showUndo(t('layout.replaced', { name }), () => storeLayout(name, was))
+}
+
+/** Saves a layout under a name, or takes it out (null). */
+function storeLayout(name: string, layout: Grid | null) {
+  if (layout) savedLayouts[name] = layout
+  else delete savedLayouts[name]
   save('layouts', savedLayouts)
   renderLayoutMenu()
 }

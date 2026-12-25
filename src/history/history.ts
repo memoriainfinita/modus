@@ -59,11 +59,27 @@ export function removeEntry(id: string) {
   onChange(entries)
 }
 
-/** Puts back a previous list (undo). Dedup re-arms against its newest entry. */
+/** Replaces the list. Dedup re-arms against its newest entry. */
 export function restoreEntries(list: HistoryEntry[]) {
   entries = list.slice(0, getPref('history-max'))
   lastAutoAppended = entries[0]?.symbol ?? null
   onChange(entries)
+}
+
+/**
+ * Undo of a removal: the entries of `before` that `gone` names go back to their places, each
+ * ahead of the older one it was next to. What was played since stays.
+ */
+function putBack(before: HistoryEntry[], gone: Set<string>) {
+  const list = [...entries]
+  const at = (id: string) => list.findIndex(e => e.id === id)
+  for (let i = before.length - 1; i >= 0; i--) {
+    const e = before[i]
+    if (!gone.has(e.id) || at(e.id) !== -1) continue
+    const older = before.slice(i + 1).find(o => at(o.id) !== -1)
+    list.splice(older ? at(older.id) : list.length, 0, e)
+  }
+  restoreEntries(list)
 }
 
 /** Clears the strip at once and offers Undo. */
@@ -71,7 +87,7 @@ export function clearHistoryWithUndo() {
   if (!entries.length) return
   const before = entries
   clearHistory()
-  showUndo(t('history.cleared', { n: before.length }), () => restoreEntries(before))
+  showUndo(t('history.cleared', { n: before.length }), () => putBack(before, new Set(before.map(e => e.id))))
 }
 
 export function clearHistory() {
@@ -183,7 +199,7 @@ export function renderHistory(
     const remove = () => {
       const before = entries
       removeEntry(entry.id)
-      showUndo(t('history.removed', { chord: chordLabel(entry.symbol) }), () => restoreEntries(before))
+      showUndo(t('history.removed', { chord: chordLabel(entry.symbol) }), () => putBack(before, new Set([entry.id])))
     }
     chip.addEventListener('contextmenu', e => { e.preventDefault(); remove() })
     onLongPress(chip, remove)

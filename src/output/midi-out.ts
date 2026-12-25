@@ -91,27 +91,20 @@ export function outSustain(down: boolean, source: NoteSource) {
   send([status(0xB0), 64, down ? 127 : 0])
 }
 
-/**
- * A preview: `cut` stops the previous preview first (chips, circle, arrows), as the
- * internal sound does; a clicked piano key does not cut. Notes end after `seconds`.
- */
-export function outPreview(notes: number[], seconds: number, cut: boolean) {
+/** A preview: stops the one before, as the internal sound does. Its notes end after `seconds`. */
+export function outPreview(notes: number[], seconds: number) {
   if (!notes.length) return
-  if (cut) {
-    if (previewTimer) { clearTimeout(previewTimer); previewTimer = null }
+  if (previewTimer) clearTimeout(previewTimer)
+  const end = () => {
+    previewTimer = null
     for (const n of previewNotes) if (sounding.has(n)) noteOff(n)
     previewNotes = []
   }
-  // A note already on (held key, earlier preview) is retriggered
+  end()
+  // A note already on (a held key) is retriggered
   for (const n of notes) { if (sounding.has(n)) noteOff(n); noteOn(n, getPref('piano-velocity')) }
-  const these = notes
-  previewNotes = [...new Set([...previewNotes, ...notes])]
-  const end = () => {
-    for (const n of these) if (previewNotes.includes(n) && sounding.has(n)) noteOff(n)
-    previewNotes = previewNotes.filter(n => !these.includes(n))
-  }
-  if (cut) previewTimer = setTimeout(() => { previewTimer = null; end() }, seconds * 1000)
-  else setTimeout(end, seconds * 1000)
+  previewNotes = [...new Set(notes)]
+  previewTimer = setTimeout(end, seconds * 1000)
 }
 
 // ─── Settings ────────────────────────────────────────────────────────────────

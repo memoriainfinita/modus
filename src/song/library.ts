@@ -3,7 +3,9 @@
 
 import type { Song } from '../types'
 import { createSong, isBlankSong, withoutEmptyChords } from './model'
+import { songContent } from './file'
 import { normalizeKey } from '../theory/keys'
+import { newId } from '../id'
 import { isStorageReadOnly } from '../ui/storage'
 
 const INDEX_KEY = 'modus-songs'
@@ -15,21 +17,32 @@ const LEGACY_KEY_KEY = 'active-key'
 export type SongMeta = { id: string; title: string; updatedAt: number }
 type Index = { activeId: string; songs: SongMeta[] }
 
+// What the browser would not store (storage blocked, or full), by key. The session reads it
+// from here, so the songs go on working, and each later write tries it again
+const unsaved = new Map<string, string>()
+
+/** Whether some change lives only in this page: the browser's storage is blocked or full. */
+export const songsUnsaved = () => unsaved.size > 0
+
 function readJSON(key: string): any {
   try {
-    const raw = localStorage.getItem(key)
+    const raw = unsaved.get(key) ?? localStorage.getItem(key)
     return raw === null ? null : JSON.parse(raw)
   } catch { return null }
 }
 
 function write(key: string, value: unknown) {
   if (isStorageReadOnly()) return   // a layout window shows the songs, never writes them
-  localStorage.setItem(key, JSON.stringify(value))
+  unsaved.set(key, JSON.stringify(value))
+  for (const [k, v] of unsaved) {
+    try { localStorage.setItem(k, v); unsaved.delete(k) } catch { }
+  }
 }
 
 const metaOf = (song: Song): SongMeta => ({ id: song.id, title: song.title, updatedAt: song.updatedAt })
 
-function readSong(id: string): Song | null {
+/** A saved song as stored, null when there is none. */
+export function readSong(id: string): Song | null {
   const s = readJSON(songKey(id))
   return s?.schemaVersion === 2 && s.id === id && Array.isArray(s.sections) ? withoutEmptyChords(s) : null
 }
@@ -130,9 +143,43 @@ export function newSong(): Song {
 export function deleteSong(id: string): { deleted: Song | null; open: Song } {
   const deleted = readSong(id)
   const index = ensureIndex()
+  unsaved.delete(songKey(id))
   try { localStorage.removeItem(songKey(id)) } catch { }
   write(INDEX_KEY, { ...index, songs: index.songs.filter(m => m.id !== id) })
   return { deleted, open: loadActiveSong() }
+}
+
+/** Calls back when another tab changes the songs: once per change, after its writes are done. */
+export function onSongsChangedElsewhere(f: () => void) {
+  let timer = 0
+  window.addEventListener('storage', e => {
+    if (e.key !== INDEX_KEY && !e.key?.startsWith(songKey(''))) return
+    clearTimeout(timer)
+    timer = window.setTimeout(f, 100)
+  })
+}
+
+/** Every saved song with something in it, in the order they were made. */
+export function savedSongs(): Song[] {
+  return songTabs().map(m => readSong(m.id)).filter((s): s is Song => s !== null && !isBlankSong(s))
+}
+
+/**
+ * Saves songs read from a file, each as a new one: none is ever written over. One that is
+ * already here, the same in everything, is left out. Returns those added.
+ */
+export function addSongs(songs: Song[]): Song[] {
+  const here = new Set(savedSongs().map(songContent))
+  const added: Song[] = []
+  for (const song of songs) {
+    const content = songContent(song)
+    if (here.has(content)) continue
+    here.add(content)
+    const own = { ...song, id: newId() }
+    saveSong(own)
+    added.push(own)
+  }
+  return added
 }
 
 /** Puts a deleted song back and opens it. */

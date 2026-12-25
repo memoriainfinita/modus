@@ -1,5 +1,5 @@
 # Modus — Design Spec
-_Rev 9 · 2026-11-21_
+_Rev 10 · 2026-12-25_
 
 Purpose, design and behaviour. Stack, build and commands: `README.md`. UMT API contract: `docs/umt-contract.md`. What is open: `state.md`.
 
@@ -58,7 +58,7 @@ Panels (18): Chord (name, card, alternatives), Staff, Analysis, Explanation, Nex
 
 The layout menu (▦ in the bar):
 - **Layouts:** Standard (every panel but Velocity, Next and Isomorphic: the chord as a header across the page, the four diagrams under it, the key and its explanation, then the piano, the practice panels, the history and the song, and the tools last: player, tuner and metronome), Study (key and analysis large, with Next and ear training), Class (the chord and its history across the top, then staff, circle, strings and piano, large, and Next; made to be presented with P), Transcription (the player and tuner on top, history and song next to piano and strings), Recording (chord, staff, strings, piano). A preset replaces the current layout
-- **Saved:** the current layout saved under a name; opened or deleted from the menu
+- **Saved:** the current layout saved under a name; opened or deleted from the menu. Deleting one, or saving over it, offers Undo
 - **Panels:** a box per panel to show or hide it, under three headings (`MODULE_GROUPS` in `layout/presets.ts`): Harmony (chord, staff, analysis, explanation, next, circle, strings, key, piano, isomorphic, velocity, history, song), Practice (progressions, ear training) and Tools (tuner, player, metronome), which work beside the analysis, not as part of it; a panel shown again goes at the bottom, at its usual size
 
 The current layout is kept as it is left (`layout`), saved ones under `layouts`; a stored layout that cannot be read falls back to Standard, and unknown panels in it are dropped.
@@ -99,7 +99,7 @@ The bar keeps what is touched while playing; setup (MIDI channels and out, langu
 | Hold | Chord stays after all keys are released; the next note-on after a full release starts a new chord |
 | Arpeggio | Note-ons accumulate until 1.2 s pass with no new note; then the display clears. Note-off is ignored |
 
-Changing mode drops the notes held by the previous mode. Esc drops the notes Hold or Arpeggio keep.
+Changing mode drops the notes held by the previous mode. Esc drops the notes Hold or Arpeggio keep, and any the controller never let go. The mode is kept without Web MIDI too. A controller unplugged, or changed for another, lets go of its keys and pedal: their release will never come.
 
 ### Input without a controller
 
@@ -300,11 +300,11 @@ Its left edge in its function's colour (T green, S amber, D red), as on the hist
 
 ### Layout
 
-The songs as tabs above, in the order they were made (they do not move as songs change; a double click renames, + starts a new song; a tab is never closed: Delete is in ⋯, with Undo). The head: the song's name (edited in place), what it is (key, marked auto when read; bars counting repeats; the form), then + Section (Intro, Verse, Pre-Chorus, Chorus, Bridge, Outro), Paste chords and ⋯ (New song, Transpose up 1–11 semitones, Export or print, Delete the song). With two sections or more a strip above the chart shows the form: a block per section as long as its bars (×N counted), coloured by its section; a click goes to the section, dragging a block reorders the sections, + adds one, and the block of the chord in play (cursor, MIDI fill) is marked. Each section has its name, colour, ×N, duplicate and delete in a margin on the left, quiet until pointed at, and its bars as a chord chart, four to a line (two in a narrow panel), a bar line between them and a double one at its end; the + of a bar shows when it is pointed at (always on a touch screen). A section is written with chips, or as text ("Am F | C G", in letters or Do Re Mi; what is understood shows below as it is typed, Enter keeps it, Esc leaves it): a chord the text keeps in its place keeps its captured voicing. On a phone the margin goes above the chart.
+The songs as tabs above, in the order they were made (they do not move as songs change; a double click renames, + starts a new song; a tab is never closed: Delete is in ⋯, with Undo). The head: the song's name (edited in place), what it is (key, marked auto when read; bars counting repeats; the form), then + Section (Intro, Verse, Pre-Chorus, Chorus, Bridge, Outro), Paste chords and ⋯ (New song, Transpose up 1–11 semitones, Export or print, Save to a file, Save all songs to a file, Open from a file, Delete the song). With two sections or more a strip above the chart shows the form: a block per section as long as its bars (×N counted), coloured by its section; a click goes to the section, dragging a block reorders the sections, + adds one, and the block of the chord in play (cursor, MIDI fill) is marked. Each section has its name, colour, ×N, duplicate and delete in a margin on the left, quiet until pointed at, and its bars as a chord chart, four to a line (two in a narrow panel), a bar line between them and a double one at its end; the + of a bar shows when it is pointed at (always on a touch screen). A section is written with chips, or as text ("Am F | C G", in letters or Do Re Mi; what is understood shows below as it is typed, Enter keeps it, Esc leaves it): nothing between two bar lines is an empty bar ("Am | | C"), and the text is framed in bar lines when an end bar is empty; a chord the text keeps in its place keeps its captured voicing. On a phone the margin goes above the chart.
 
 ### Interactions
 
-**Chords:** click → load in the detector, play, set cursor. Del removes the selected chord (Undo). Inline edit, parsed by UMT on confirm. Drag within a measure; drag in from history. MIDI fill: ⊙ arms a slot; each chord played fills it and arms the next, across measures and sections, until the song ends or Esc. Duplicate (⧉).
+**Chords:** click → load in the detector, play, set cursor. Del removes the selected chord (Undo). Inline edit, parsed by UMT on confirm; Esc leaves the chord as it was. Drag within a measure; drag in from history. MIDI fill: ⊙ arms a slot; each chord played fills it and arms the next, across measures and sections, until the song ends or Esc. Duplicate (⧉).
 
 **Measures:** add (+ Bar), delete (× on the bar, when the section has more than one; Undo).
 
@@ -313,6 +313,12 @@ The songs as tabs above, in the order they were made (they do not move as songs 
 **Playing the song** (`song/playback.ts`): ▶ in the head plays it from the chord selected, or from the top: the sections in order, each as many times as its ×N; a bar lasts its beats at the song's tempo and its chords share it equally (as the Progressions panel plays); an empty bar or an invalid chord is a rest. Each chord sounds as long as it lasts, its captured notes when it has them. The chord sounding is outlined in the chart and kept in view, its section marked in the form strip, and shown in the detector read from the chord before it. ■ or Esc stops it; opening another song too. The tempo (40–240 bpm, 100 by default) and the beats per bar (1–12, 4) are the song's own (`tempo`, `beatsPerBar`, unset in songs saved before), shown in the head as ♩ 100 · 4/4 and edited in its menu.
 
 **Song:** song list (most recently changed first; opening one resets the cursor, MIDI fill and any pending Undo), title, New (a new empty song on Auto; the current one stays in the list; nothing happens on an empty untitled song), Delete (Undo; opens the most recent remaining song, or a new one), quick-add templates (Intro, Verse, Pre-Chorus, Chorus, Bridge, Outro), Transpose (⇄, +1 to +11 semitones; with a key set, spelling follows the transposed key; stored voicings move too), Export (⎙, browser print), Paste (`|` separates measures; without bars, one chord per measure).
+
+**Undo of a removal** puts the chord, bar, section or history chip back in its place; what was done since stays. Transposing withdraws the offer: what was removed would come back in the old key.
+
+**Songs in a file** (`song/file.ts`): JSON, `<title>.modus.json` or `modus-songs.json` for all of them. Opening one adds its songs as new ones, with Undo, and shows the first; none is written over, and one already here, the same in everything, is left out. What the file holds is checked piece by piece; an unknown chord name comes in as an invalid chord.
+
+**Storage** (`song/library.ts`): each song under its own `localStorage` key, saved at every change. Songs changed in another tab are taken at once, so neither tab writes over the other; a song deleted there gives way to the one open. With the storage full or blocked the songs go on working in the page, and the panel says they are not saved, with a button that saves them to a file; each later change tries to store them again.
 
 ### Cursor
 
@@ -375,7 +381,8 @@ Dark, light, high contrast (black ground, bright marks, for a projector or a far
 ## Customization
 
 Persisted to localStorage:
-- Layout: where each panel is and its size, which panels show; saved layouts; whether the Strings panel shows its controls- Analysis fields and font scale
+- Layout: where each panel is and its size, which panels show; saved layouts; whether the Strings panel shows its controls
+- Analysis fields and font scale
 - Staff clef; the previous chord shown on staff and piano (`show-prev-chord`); the piano's keys lit or with a dot (`piano-keys`)
 - CoF b/♯ (without a key), minor/dim rings, degrees, sevenths
 - Key panel font scale, triads / sevenths, sections shown
@@ -412,7 +419,7 @@ On a phone, as Android's settings: full screen; first the search and the section
 - **Practice:** progression tempo (60–160 bpm), how intervals are played (rising, falling, together), which chord kinds and cadences ear training asks (none ticked asks all), its score back to zero
 - **Microphone and tuner:** notes or chords, A4 (415–466 Hz), sensitivity (the silence gate), response (frames a note holds before it counts)
 - **Shortcuts:** see Keyboard shortcuts
-- **Data:** export the settings, shortcuts and layouts to `modus-settings.json`; import one (it replaces them, after a reload, with Undo); reset them all as they came (with Undo). Songs, history, the ear-training score and whether the tour was seen are never exported nor reset here
+- **Data:** export the settings, shortcuts and layouts to `modus-settings.json`; import one (it replaces them, after a reload, with Undo); reset them all as they came (with Undo). Songs (they have files of their own, in the Song panel's ⋯ menu), history, the ear-training score and whether the tour was seen are never exported nor reset here
 
 Each preference is in one table (`settings/prefs.ts`): its type, range or options and default, stored as `pref-<name>`; a value out of range falls back to the default.
 
@@ -474,7 +481,7 @@ What contradicts the principles, and so is never built:
 What is not built and is left open on purpose; the list is kept in `state.md`. Nothing here is decided against.
 
 - **Non-Western and microtonal systems, modes and tunings.** The aim of "universal" (see Purpose). UMT has ragas, maqamat, EDOs and Scala; what Modus would show, in the key menu, the circle, the strings and the isomorphic grid, is not designed. Microtonal isomorphic grids also wait on notae, whose grid knows only MIDI semitones
-- **Song builder:** export and import to a file, share by URL, MIDI file import and export, MusicXML and chord-sheet PDF, chord durations within the measure, lyrics and notes per measure, undo and redo of edits, free colour for sections, a click under the song playing, takes recorded into bars
+- **Song builder:** share by URL, MIDI file import and export, MusicXML and chord-sheet PDF, chord durations within the measure, lyrics and notes per measure, undo and redo of edits, free colour for sections, a click under the song playing, takes recorded into bars
 - **Metronome:** metric modulation. **Player:** pitch shift, markers. **Ear training:** answering by playing, more cadences, minor keys
 - **Offline:** the other 127 instruments come from the soundfont's host on first use (shipping them all is ~250 MB)
 - **Not tried:** Safari and iOS, a real tablet, Thru with a controller, HTML5 drag on touch

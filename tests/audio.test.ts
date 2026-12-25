@@ -95,7 +95,7 @@ describe('audio loading', () => {
     second({ play })
     first({ play: oldPlay })
     await flush()
-    audio.playNoteByName('C4')
+    audio.playNoteNames(['C4'])
     expect(play).toHaveBeenCalled()
     expect(oldPlay).not.toHaveBeenCalled()
   })
@@ -179,8 +179,8 @@ describe('previews', () => {
 
   it('previews keep their fixed duration', async () => {
     const { audio } = await loadedAudio()
-    audio.playNoteByName('C4')
-    expect(play).toHaveBeenCalledWith(60, 0, expect.objectContaining({ duration: 1.5 }))
+    audio.playNoteNames(['C4'])
+    expect(play).toHaveBeenCalledWith(60, 0, expect.objectContaining({ duration: 2 }))
   })
 })
 

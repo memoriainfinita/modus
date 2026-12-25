@@ -2,6 +2,10 @@
 
 What left `state.md`. Most recent first.
 
+### 2026-12-25 — Audit of the published app: 17 findings, all fixed
+
+Lost work: six preferences back to their default on reload; Undo took back what was done after the removal; two tabs wrote over each other's song; a full storage lost changes in silence and a blocked one left the page blank; a section written as text lost its empty bars; Esc kept an edited chord in Chrome. Theory: transposing left Cb, E#, B# and Fb where they were. Input: a controller unplugged with a chord held left it on; the mode was not kept without Web MIDI. Layouts: deleting one or saving over it had no Undo. Added: songs to a file and back. Also controls under 24 px, 13 unused strings and 6 unused functions, the versions in the docs, the development dependencies (`pnpm audit` clean) and UMT `v0.13.0`. Moving the panels to tessellae was looked at and left for a design of its own: it lacks a panel fitted to its content and two columns on a tablet.
+
 ### 2026-11-21 — The closed roadmap leaves state.md
 
 The numbered roadmap of 2026-10 and the project review of 2026-11-10 moved here as they stood, every item built; what is still open went to the TODO of `state.md`. Two things the review had left unsaid: item 10 of "Rest of the app" (microphone) was marked [~] and nothing in it is open (its "Later" items belong to the Player and are in the open list); the review's steps 1, 2, 3 and 5 are done or moved into "Closing" (scope decided 2026-11-21: non-Western and microtonal systems left open, with README and spec saying so; the rest of the open items stay open).

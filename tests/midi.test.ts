@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest'
 import { midiToNoteName } from '../src/theory/notes'
-import { isNoteOff, isSustain, setMode, setNoteChangeCallback, setSoundCallbacks, handleMidiMessage, setInputChannel, getVelocity, setHeardNotes } from '../src/input/midi'
+import { isNoteOff, isSustain, setMode, setNoteChangeCallback, setSoundCallbacks, handleMidiMessage, setInputChannel, getVelocity, setHeardNotes, initMidi, chooseDevice, releaseKeptNotes, getMode } from '../src/input/midi'
 
 describe('midiToNoteName', () => {
   it('converts middle C (MIDI 60) to C4', () => {
@@ -111,5 +111,74 @@ describe('heard notes', () => {
     expect(cb.mock.lastCall?.[0]).toEqual([48, 52, 55])
     setHeardNotes([], 0, 'player')
     expect(cb.mock.lastCall?.[0]).toEqual([])
+  })
+})
+
+describe('a controller that goes away', () => {
+  const port = (id: string, name: string) => ({ id, name, state: 'connected', onmidimessage: null as null | ((e: { data: Uint8Array }) => void) })
+  async function connected() {
+    const a = port('a', 'Keys'), b = port('b', 'Other')
+    const access = { inputs: new Map([['a', a], ['b', b]]), outputs: new Map(), onstatechange: null as null | (() => void) }
+    Object.defineProperty(navigator, 'requestMIDIAccess', { configurable: true, value: async () => access })
+    localStorage.clear()
+    setMode('normal')
+    let shown: number[] = []
+    const off: number[] = [], pedal: boolean[] = []
+    setNoteChangeCallback(n => { shown = n })
+    setSoundCallbacks({ noteOn: () => {}, noteOff: n => off.push(n), sustain: d => pedal.push(d) })
+    await initMidi()
+    chooseDevice('a')
+    const play = (p: typeof a, ...bytes: number[]) => p.onmidimessage?.({ data: new Uint8Array(bytes) })
+    return { a, b, access, play, off, pedal, shown: () => shown }
+  }
+
+  it('unplugged with a chord and the pedal down, it lets go of both', async () => {
+    const m = await connected()
+    for (const n of [60, 64, 67]) m.play(m.a, 0x90, n, 100)
+    m.play(m.a, 0xB0, 64, 127)
+    expect(m.shown()).toEqual([60, 64, 67])
+    m.a.state = 'disconnected'
+    m.access.onstatechange!()
+    expect(m.shown()).toEqual([])
+    expect(m.off).toEqual([60, 64, 67])
+    expect(m.pedal).toEqual([true, false])
+  })
+
+  it('changed for another, its chord does not stay under the new one\'s notes', async () => {
+    const m = await connected()
+    for (const n of [60, 64, 67]) m.play(m.a, 0x90, n, 100)
+    chooseDevice('b')
+    m.play(m.b, 0x90, 62, 100)
+    expect(m.shown()).toEqual([62])
+    releaseKeptNotes()
+  })
+
+  it('another port plugged in leaves the chord held alone', async () => {
+    const m = await connected()
+    for (const n of [60, 64, 67]) m.play(m.a, 0x90, n, 100)
+    m.access.inputs.set('c', port('c', 'Third'))
+    m.access.onstatechange!()
+    expect(m.shown()).toEqual([60, 64, 67])
+    releaseKeptNotes()
+  })
+
+  it('Esc lets go of a note whose release never came', async () => {
+    const m = await connected()
+    m.play(m.a, 0x90, 60, 100)
+    releaseKeptNotes()
+    expect(m.shown()).toEqual([])
+    expect(m.off).toEqual([60])
+  })
+})
+
+describe('the playing mode', () => {
+  it('is kept without Web MIDI: the page loads with it', async () => {
+    localStorage.setItem('midi-mode', 'hold')
+    Object.defineProperty(navigator, 'requestMIDIAccess', { configurable: true, value: undefined })
+    vi.resetModules()
+    const fresh = await import('../src/input/midi')
+    expect(fresh.getMode()).toBe('hold')
+    expect(getMode()).not.toBe('hold')
+    localStorage.removeItem('midi-mode')
   })
 })

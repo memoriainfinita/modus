@@ -3,7 +3,7 @@
 // by name. Each lives in localStorage as `pref-<name>`; a value out of range or unknown
 // falls back to its default. A change is applied at once through `onPrefChange`.
 
-import { loadJSON, save } from '../ui/storage'
+import { loadJSON, loadString, save } from '../ui/storage'
 
 type Choice = { kind: 'choice'; options: readonly string[]; default: string }
 type Bool = { kind: 'bool'; default: boolean }
@@ -68,7 +68,8 @@ const cache = new Map<PrefName, unknown>()
 export function getPref<N extends PrefName>(name: N): PrefValue<N> {
   if (cache.has(name)) return cache.get(name) as PrefValue<N>
   const def = PREFS[name] as PrefDef
-  const stored = loadJSON<unknown>(storageKey(name), undefined)
+  // save() writes a string bare, not as JSON: a choice is read the same way
+  const stored = def.kind === 'choice' ? loadString(storageKey(name), '') : loadJSON<unknown>(storageKey(name), undefined)
   const v = valid(def, stored) ? stored : Array.isArray(def.default) ? [...def.default] : def.default
   cache.set(name, v)
   return v as PrefValue<N>

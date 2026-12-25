@@ -8,6 +8,7 @@
 import { escapeHtml } from './html'
 import { save, loadChoice } from './storage'
 import { showUndo } from './undo'
+import { download } from './export'
 import { t, getLang, getNoteNaming, saveLang, saveNoteNaming, LANGS, LANG_NAMES, NOTE_NAMINGS, cadenceLabel } from '../i18n/i18n'
 import type { Lang, NoteNaming } from '../i18n/i18n'
 import type { StringKey } from '../i18n/en'
@@ -279,13 +280,7 @@ export function offerSettingsUndo() {
 
 function exportSettings() {
   const body = JSON.stringify({ app: 'modus', kind: 'settings', version: 1, data: settingsSnapshot() }, null, 2)
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([body], { type: 'application/json' }))
-  a.download = 'modus-settings.json'
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  download(new Blob([body], { type: 'application/json' }), 'modus-settings.json')
 }
 
 /** The settings a file holds, or null when it is not a Modus settings file. */
@@ -459,8 +454,6 @@ function closePicker(): boolean {
 let section = loadChoice<Section>('settings-section', SECTIONS, 'general')
 let returnFocus: HTMLElement | null = null
 const root = () => document.getElementById('settings')
-
-export function isSettingsOpen(): boolean { return !!root() && !root()!.hidden }
 
 // On a phone Settings fills the screen: first the search and the list of sections, then a
 // section's page with ← back. On a wider screen both show side by side.

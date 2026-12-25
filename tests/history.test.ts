@@ -12,7 +12,7 @@ vi.mock('../src/detector/analyzer', () => ({
 
 import {
   getEntries, addEntry, removeEntry, clearHistory,
-  notifyChordDetected, notifyChordReleased, setHistoryChangeCallback, clearHistoryWithUndo, restoreEntries
+  notifyChordDetected, notifyChordReleased, setHistoryChangeCallback, clearHistoryWithUndo, restoreEntries, renderHistory
 } from '../src/history/history'
 
 beforeEach(() => {
@@ -248,6 +248,26 @@ describe('clear with undo', () => {
     ;(document.querySelector('.undo-btn') as HTMLButtonElement).click()
     expect(getEntries().map(e => e.symbol)).toEqual(['G', 'C'])
     expect(document.querySelector('.undo-toast')).toBeNull()
+  })
+
+  it('Undo keeps what was played after clearing', () => {
+    addEntry('C', [])
+    addEntry('G', [])
+    clearHistoryWithUndo()
+    addEntry('Am', [])
+    ;(document.querySelector('.undo-btn') as HTMLButtonElement).click()
+    expect(getEntries().map(e => e.symbol)).toEqual(['Am', 'G', 'C'])
+  })
+
+  it('Undo of a chip removed puts it back in its place, with what was played since', () => {
+    for (const c of ['C', 'F', 'G']) addEntry(c, [])
+    const box = document.createElement('div')
+    renderHistory(box, null, () => {}, null)
+    box.querySelectorAll('.history-chip')[1].dispatchEvent(new MouseEvent('contextmenu', { cancelable: true }))
+    expect(getEntries().map(e => e.symbol)).toEqual(['G', 'C'])
+    addEntry('Am', [])
+    ;(document.querySelector('.undo-btn') as HTMLButtonElement).click()
+    expect(getEntries().map(e => e.symbol)).toEqual(['Am', 'G', 'F', 'C'])
   })
 
   it('restoreEntries re-arms dedup against the newest restored entry', () => {

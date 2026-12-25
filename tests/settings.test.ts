@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from 'vitest'
-import { getPref, setPref, resetPref, isDefault, clearPrefCache, PREFS } from '../src/settings/prefs'
+import { getPref, setPref, resetPref, isDefault, clearPrefCache, PREFS, type PrefDef, type PrefName } from '../src/settings/prefs'
 import { keysOf, actionFor, keyName, assignKey, conflictFor, setKeys, resetAllKeys, reloadBindings, removeKey, MAX_KEYS } from '../src/input/bindings'
 import { isDataKey, readSettingsFile, formatPrefValue } from '../src/ui/settings'
 import { en } from '../src/i18n/en'
@@ -18,6 +18,18 @@ describe('preferences', () => {
     expect(isDefault('history-hold-ms')).toBe(false)
     resetPref('history-hold-ms')
     expect(getPref('history-hold-ms')).toBe(800)
+  })
+
+  it('every preference, of any kind, comes back after a reload', () => {
+    const other: Partial<Record<PrefName, unknown>> = {}
+    for (const [name, def] of Object.entries(PREFS) as [PrefName, PrefDef][]) {
+      const v = def.kind === 'choice' ? def.options.find(o => o !== def.default)! : def.kind === 'bool' ? !def.default
+        : def.kind === 'number' ? (def.default === def.min ? def.max : def.min) : [def.options[0]]
+      other[name] = v
+      setPref(name, v as never)
+    }
+    clearPrefCache()
+    for (const name of Object.keys(PREFS) as PrefName[]) expect(getPref(name), name).toEqual(other[name])
   })
 
   it('a value out of range or unknown is refused, and a stored one falls back', () => {

@@ -97,7 +97,7 @@
   function getPref(name) {
     if (cache.has(name)) return cache.get(name);
     const def = PREFS[name];
-    const stored = loadJSON(storageKey(name), void 0);
+    const stored = def.kind === "choice" ? loadString(storageKey(name), "") : loadJSON(storageKey(name), void 0);
     const v = valid(def, stored) ? stored : Array.isArray(def.default) ? [...def.default] : def.default;
     cache.set(name, v);
     return v;
@@ -123,7 +123,8 @@
   }
   var midiAccess = null;
   var selectedDeviceId = null;
-  var mode = "normal";
+  var selectedName = null;
+  var mode = loadChoice("midi-mode", ["normal", "hold", "arpeggio"], "normal");
   var activeNotes = /* @__PURE__ */ new Set();
   var velocities = /* @__PURE__ */ new Map();
   var physicallyHeldNotes = /* @__PURE__ */ new Set();
@@ -151,8 +152,6 @@
     }
     try {
       useAccess(await navigator.requestMIDIAccess());
-      const savedMode = localStorage.getItem("midi-mode");
-      if (savedMode && ["normal", "hold", "arpeggio"].includes(savedMode)) mode = savedMode;
       resolveDevice();
       startRescan();
       return { ok: true, denied: false, unsupported: false };
@@ -213,7 +212,10 @@
     return target.id;
   }
   function attachToDevice(id) {
+    const name = getDevices().find((d) => d.id === id)?.name ?? null;
+    if (id !== selectedDeviceId || name !== selectedName) releaseController();
     selectedDeviceId = id;
+    selectedName = name;
     if (!midiAccess) return;
     for (const input of midiAccess.inputs.values()) {
       input.onmidimessage = input.id === id ? handleMidiMessage : null;
@@ -245,6 +247,7 @@
     }
   }
   function refreshDeviceList() {
+    if (!getDevices().some((d) => d.id === selectedDeviceId && d.name === selectedName)) releaseController();
     window.dispatchEvent(new CustomEvent("midi-devices-changed"));
     if (selectedDeviceId && !getDevices().find((d) => d.id === selectedDeviceId)) {
       window.dispatchEvent(new CustomEvent("midi-device-disconnected"));
@@ -253,6 +256,15 @@
   var inputChannel = loadNumber("midi-in-channel", 0, 0, 16);
   var controllerHeld = /* @__PURE__ */ new Map();
   var controllerPedal = false;
+  function releaseController() {
+    const held2 = [...controllerHeld.keys()];
+    controllerHeld.clear();
+    for (const note of held2) keyUp(note, "controller");
+    if (controllerPedal) {
+      controllerPedal = false;
+      sound.sustain(false, "controller");
+    }
+  }
   function getInputChannel() {
     return inputChannel;
   }
@@ -332,6 +344,7 @@
     sound.noteOff(note, "virtual");
   }
   function releaseKeptNotes() {
+    releaseController();
     if (mode === "normal") return;
     const had = activeNotes.size > 0 || arpeggioNotes.length > 0;
     activeNotes.clear();
@@ -385,7 +398,7 @@
       clearTimeout(arpeggioTimer);
       arpeggioTimer = null;
     }
-    localStorage.setItem("midi-mode", m);
+    save("midi-mode", m);
     if (hadNotes) onNoteChange([]);
   }
   function getMode() {
@@ -621,10 +634,13 @@
     if (!chord) return [];
     return tryUMT("chord tones", () => UMT.spellChord(chord), []).filter(Boolean);
   }
+  function chordRoot(symbol) {
+    return symbol?.match(/^([A-G][b#]*)/)?.[1] ?? null;
+  }
   var typedAliases = null;
   var SOLFEGE_START = /^(Do|Re|Mi|Fa|Sol|La|Si)/;
-  function readTypedChord(text) {
-    const s = normalizeChordName(text.trim());
+  function readTypedChord(text2) {
+    const s = normalizeChordName(text2.trim());
     if (SOLFEGE_START.test(s)) {
       typedAliases ??= tryUMT("typed chords", () => ({ ...UMT.SOLFEGE_ROOTS, ...UMT.QUALITY_ALIASES_ES }), {});
       const translated = normalizeChordName(tryUMT("typed chords", () => UMT.translateSymbol(s, typedAliases), s));
@@ -737,7 +753,6 @@
     "midi.out.absent": "{name} (absent)",
     "midi.outChannel.title": "MIDI out channel",
     "midi.outChannel.one": "Channel {n}",
-    "midi.thru": "Thru",
     "midi.thru.title": "Thru: also send the controller's notes (off: the DAW usually hears the controller itself)",
     // Toolbar: modes and input
     "mode.normal": "Normal",
@@ -776,7 +791,6 @@
     "cmd.tour": "Guided tour",
     "cmd.export": "Save {name} as {format}",
     "cmd.none": "No chord or order matches \u201C{q}\u201D",
-    "cmd.hint": "A chord (G7, F#m7b5\u2026) plays it; the name of an option does it.",
     "input.playWith": "Play with",
     "input.keyboard": "Computer keyboard",
     "input.mic": "Microphone (sing or play)",
@@ -836,6 +850,8 @@
     "layout.preset.recording": "Recording",
     "layout.preset.recording.title": "Chord, staff, guitar and piano for a camera or screen capture",
     "layout.saved": "Saved",
+    "layout.deleted": 'Deleted the layout "{name}"',
+    "layout.replaced": 'Replaced the layout "{name}"',
     "layout.delete": "Delete this layout",
     "layout.name": "Name",
     "layout.save": "Save this one",
@@ -885,9 +901,7 @@
     "menu.controls": "Controls",
     "a11y.group.input": "Input",
     "a11y.group.mode": "Playing mode",
-    "a11y.group.key": "Key",
     "a11y.group.sound": "Sound",
-    "a11y.group.page": "Page",
     "head.from": "from",
     "head.also": "Also",
     "head.empty": "Play, or type a chord",
@@ -897,7 +911,6 @@
     "head.layout": "Voicing",
     "head.degrees": "Degrees",
     "views.title": "View windows for OBS, and diagram export (SVG, PNG)",
-    "views.open": "Open a view window",
     "views.background": "Background",
     "views.windows": "Windows for OBS",
     "views.windows.hint": 'A window with a whole layout, without controls, that follows this one: play here in your layout and capture another in OBS (Window Capture of "Modus window: \u2026"). If OBS shows it frozen, leave it uncovered or on another screen.',
@@ -1200,7 +1213,6 @@
     "ex.vl.doubledLeadingTone": "The leading tone is not doubled: both would want to rise to the tonic, giving octaves.",
     "ex.vl.seventh": "The seventh of a dominant seventh asks to fall by step.",
     "ex.interval": "{n} semitones. Its inversion, with the lower note an octave up, is a {inv}: together they make an octave.",
-    "ex.cadence.title": "{cadence}: {text}",
     "prog.group.jazz": "Jazz",
     "prog.group.blues": "Blues",
     "prog.group.pop": "Pop and classical",
@@ -1331,7 +1343,7 @@
     "set.keys.fixed": "Always the same",
     "set.keys.fixed.hint": "Esc closes and cancels, 1\u20139 pick a reading of the chord, Tab moves through the page",
     "set.data.export": "Export",
-    "set.data.export.hint": "Settings, shortcuts and layouts to a file, to take to another computer",
+    "set.data.export.hint": "Settings, shortcuts and layouts to a file, to take to another computer. Songs have their own, in the \u22EF menu of the Song panel",
     "set.data.export.button": "Save the file\u2026",
     "set.data.import": "Import",
     "set.data.import.hint": "Settings from a file exported before; they replace these, with Undo",
@@ -1429,7 +1441,6 @@
     "a11y.midiDevice": "MIDI input device",
     "a11y.key": "Key",
     "a11y.chord": "{chord}, {roman}, {fn}",
-    "a11y.chordNoKey": "{chord}",
     "a11y.note": "Note {note}",
     "a11y.staff": "Staff: {notes}",
     "a11y.piano": "Piano: {notes}",
@@ -1585,12 +1596,9 @@
     "prog.picardy-third.about": "A piece in a minor key ends on the major tonic: the third of i raised a semitone in the last chord.",
     // Key panel
     "keyPanel.sevenths.title": "Seventh chords instead of triads",
-    "keyPanel.neg": "Neg",
     "keyPanel.neg.title": "Show/hide negative harmony",
-    "keyPanel.par": "Par",
     "keyPanel.par.title": "Show/hide parallel modes",
     "keyPanel.usual.title": "Of the parallel modes, only the usual borrowings: in major, the parallel minor's chords; in minor, the Picardy third and the dorian IV. A church mode has no such list: all are shown",
-    "keyPanel.colt": "Colt",
     "keyPanel.colt.title": "Show/hide Coltrane axis",
     "keyPanel.empty": "Pick a key, or play: on Auto the detected key shows here.",
     "keyPanel.auto": "{key} (auto)",
@@ -1693,7 +1701,7 @@
     "chord.add.title": "Add a chord to this bar",
     "song.newSong": "New song",
     "song.addSection": "+ Section",
-    "song.more": "More: new song, transpose, export, delete",
+    "song.more": "More: new song, transpose, print, files, delete",
     "song.play": "Play the song",
     "song.play.title": "Play the song from the chord selected, or from the top: each chord as long as its share of the bar, the sections as many times as their \xD7N (Esc stops)",
     "song.stop": "Stop the song",
@@ -1715,7 +1723,6 @@
     "section.text.bad": "Not understood: {names}",
     "section.collapse.title": "Fold or unfold the section",
     "song.saved.title": "Saved songs",
-    "song.new": "New",
     "song.new.title": "Start a new song; the current one stays in the list",
     "song.delete": "Delete the song",
     "song.delete.title": "Delete this song \u2014 can be undone",
@@ -1725,13 +1732,20 @@
     "song.paste.placeholder": "Am G | C F  (| separates measures; without bars, one chord per measure)",
     "song.paste.add": "Add chords",
     "song.addSection.title": "Add {name} section",
-    "song.transpose": "\u21C4 Transpose",
     "song.transpose.title": "Transpose all chords up by semitones",
     "song.transpose.step": "+{n}",
     "song.export": "Export or print",
     "song.export.title": "Print / export song to PDF",
+    "song.saveFile": "Save to a file",
+    "song.saveFile.title": "This song as a file: a copy to keep, or to open in another browser",
+    "song.saveAll": "Save all songs to a file",
+    "song.openFile": "Open from a file\u2026",
+    "song.openFile.title": "Adds the songs in a file saved from Modus; none of yours is changed",
+    "song.openFile.bad": "That file is not a Modus songs file.",
+    "song.openFile.same": "The songs in that file are already here.",
+    "song.imported": "Songs added: {n}",
+    "song.unsaved": "Not saved: the browser's storage is full or blocked. This work is lost when the page closes, unless you save it to a file.",
     "song.popupBlocked": "Pop-up blocked \u2014 allow pop-ups for this page to export.",
-    "song.form": "Form: {form}",
     "song.key": "Key: {key}",
     "section.intro": "Intro",
     "section.verse": "Verse",
@@ -1828,7 +1842,6 @@
     "midi.out.absent": "{name} (ausente)",
     "midi.outChannel.title": "Canal de salida MIDI",
     "midi.outChannel.one": "Canal {n}",
-    "midi.thru": "Thru",
     "midi.thru.title": "Thru: env\xEDa tambi\xE9n las notas del controlador (apagado: el DAW suele o\xEDr el controlador directamente)",
     "mode.normal": "Normal",
     "mode.hold": "Mantener",
@@ -1866,7 +1879,6 @@
     "cmd.tour": "Visita guiada",
     "cmd.export": "Guardar {name} como {format}",
     "cmd.none": "Ni acorde ni orden con \xAB{q}\xBB",
-    "cmd.hint": "Un acorde (Sol7, Fa#m7b5\u2026) lo toca; el nombre de una opci\xF3n la hace.",
     "input.playWith": "Tocar con",
     "input.keyboard": "Teclado del ordenador",
     "input.mic": "Micr\xF3fono (cantar o tocar)",
@@ -1924,6 +1936,8 @@
     "layout.preset.recording": "Grabaci\xF3n",
     "layout.preset.recording.title": "Acorde, pentagrama, guitarra y piano para una c\xE1mara o captura de pantalla",
     "layout.saved": "Guardadas",
+    "layout.deleted": "Borrada la disposici\xF3n \xAB{name}\xBB",
+    "layout.replaced": "Sustituida la disposici\xF3n \xAB{name}\xBB",
     "layout.delete": "Borrar esta disposici\xF3n",
     "layout.name": "Nombre",
     "layout.save": "Guardar esta",
@@ -1973,9 +1987,7 @@
     "menu.controls": "Controles",
     "a11y.group.input": "Entrada",
     "a11y.group.mode": "Modo de tocar",
-    "a11y.group.key": "Tonalidad",
     "a11y.group.sound": "Sonido",
-    "a11y.group.page": "P\xE1gina",
     "head.from": "desde",
     "head.also": "Tambi\xE9n",
     "head.empty": "Toca, o escribe un acorde",
@@ -1985,7 +1997,6 @@
     "head.layout": "Disposici\xF3n",
     "head.degrees": "Grados",
     "views.title": "Ventanas de vista para OBS y exportar diagramas (SVG, PNG)",
-    "views.open": "Abrir una ventana de vista",
     "views.background": "Fondo",
     "views.windows": "Ventanas para OBS",
     "views.windows.hint": 'Una ventana con una disposici\xF3n entera, sin controles, que sigue a esta: toca aqu\xED con tu disposici\xF3n y captura otra en OBS (Captura de ventana de "Modus window: \u2026"). Si en OBS se queda congelada, d\xE9jala sin tapar o en otra pantalla.',
@@ -2282,7 +2293,6 @@
     "ex.vl.doubledLeadingTone": "La sensible no se dobla: las dos querr\xEDan subir a la t\xF3nica y dar\xEDan octavas.",
     "ex.vl.seventh": "La s\xE9ptima de una s\xE9ptima de dominante pide bajar por grado conjunto.",
     "ex.interval": "{n} semitonos. Su inversi\xF3n, con la nota grave una octava arriba, es {inv}: juntas suman una octava.",
-    "ex.cadence.title": "{cadence}: {text}",
     "prog.group.jazz": "Jazz",
     "prog.group.blues": "Blues",
     "prog.group.pop": "Pop y cl\xE1sicas",
@@ -2413,7 +2423,7 @@
     "set.keys.fixed": "Siempre iguales",
     "set.keys.fixed.hint": "Esc cierra y cancela, 1\u20139 eligen una lectura del acorde, Tab recorre la p\xE1gina",
     "set.data.export": "Exportar",
-    "set.data.export.hint": "Ajustes, atajos y disposiciones a un archivo, para llevarlos a otro ordenador",
+    "set.data.export.hint": "Ajustes, atajos y disposiciones a un archivo, para llevarlos a otro ordenador. Las canciones tienen el suyo, en el men\xFA \u22EF del panel Canci\xF3n",
     "set.data.export.button": "Guardar el archivo\u2026",
     "set.data.import": "Importar",
     "set.data.import.hint": "Ajustes de un archivo exportado antes; sustituyen a estos, con Deshacer",
@@ -2511,7 +2521,6 @@
     "a11y.midiDevice": "Dispositivo de entrada MIDI",
     "a11y.key": "Tonalidad",
     "a11y.chord": "{chord}, {roman}, {fn}",
-    "a11y.chordNoKey": "{chord}",
     "a11y.note": "Nota {note}",
     "a11y.staff": "Pentagrama: {notes}",
     "a11y.piano": "Piano: {notes}",
@@ -2666,12 +2675,9 @@
     "prog.picardy-third": "Tercera de picard\xEDa",
     "prog.picardy-third.about": "Una obra en tonalidad menor acaba en la t\xF3nica mayor: la tercera de i sube un semitono en el \xFAltimo acorde.",
     "keyPanel.sevenths.title": "Cuatr\xEDadas en lugar de tr\xEDadas",
-    "keyPanel.neg": "Neg",
     "keyPanel.neg.title": "Mostrar u ocultar la armon\xEDa negativa",
-    "keyPanel.par": "Par",
     "keyPanel.par.title": "Mostrar u ocultar los modos paralelos",
     "keyPanel.usual.title": "De los modos paralelos, solo los pr\xE9stamos habituales: en mayor, los acordes del menor paralelo; en menor, la picarda y el IV d\xF3rico. Un modo no tiene esa lista: se muestran todos",
-    "keyPanel.colt": "Colt",
     "keyPanel.colt.title": "Mostrar u ocultar el eje de Coltrane",
     "keyPanel.empty": "Elige una tonalidad o toca: en auto aparece aqu\xED la tonalidad detectada.",
     "keyPanel.auto": "{key} (auto)",
@@ -2770,7 +2776,7 @@
     "chord.add.title": "A\xF1adir un acorde a este comp\xE1s",
     "song.newSong": "Nueva canci\xF3n",
     "song.addSection": "+ Secci\xF3n",
-    "song.more": "M\xE1s: nueva canci\xF3n, transportar, exportar, borrar",
+    "song.more": "M\xE1s: nueva canci\xF3n, transportar, imprimir, archivos, borrar",
     "song.play": "Reproducir la canci\xF3n",
     "song.play.title": "Reproduce la canci\xF3n desde el acorde seleccionado, o desde el principio: cada acorde lo que le toca del comp\xE1s, las secciones tantas veces como su \xD7N (Esc la para)",
     "song.stop": "Parar la canci\xF3n",
@@ -2792,7 +2798,6 @@
     "section.text.bad": "No se entiende: {names}",
     "section.collapse.title": "Plegar o desplegar la secci\xF3n",
     "song.saved.title": "Canciones guardadas",
-    "song.new": "Nueva",
     "song.new.title": "Empezar una canci\xF3n nueva; la actual sigue en la lista",
     "song.delete": "Borrar la canci\xF3n",
     "song.delete.title": "Borrar esta canci\xF3n; se puede deshacer",
@@ -2802,13 +2807,20 @@
     "song.paste.placeholder": "Am G | C F  (| separa compases; sin barras, un acorde por comp\xE1s)",
     "song.paste.add": "A\xF1adir acordes",
     "song.addSection.title": "A\xF1adir secci\xF3n {name}",
-    "song.transpose": "\u21C4 Transportar",
     "song.transpose.title": "Transportar todos los acordes hacia arriba, en semitonos",
     "song.transpose.step": "+{n}",
     "song.export": "Exportar o imprimir",
     "song.export.title": "Imprimir o exportar la canci\xF3n a PDF",
+    "song.saveFile": "Guardar en un archivo",
+    "song.saveFile.title": "Esta canci\xF3n en un archivo: una copia para conservar o para abrir en otro navegador",
+    "song.saveAll": "Guardar todas las canciones en un archivo",
+    "song.openFile": "Abrir de un archivo\u2026",
+    "song.openFile.title": "A\xF1ade las canciones de un archivo guardado desde Modus; las tuyas no cambian",
+    "song.openFile.bad": "Ese archivo no es de canciones de Modus.",
+    "song.openFile.same": "Las canciones de ese archivo ya est\xE1n aqu\xED.",
+    "song.imported": "Canciones a\xF1adidas: {n}",
+    "song.unsaved": "Sin guardar: el almacenamiento del navegador est\xE1 lleno o bloqueado. Este trabajo se pierde al cerrar la p\xE1gina si no lo guardas en un archivo.",
     "song.popupBlocked": "Ventana emergente bloqueada: permite las ventanas emergentes de esta p\xE1gina para exportar.",
-    "song.form": "Forma: {form}",
     "song.key": "Tonalidad: {key}",
     "section.intro": "Intro",
     "section.verse": "Estrofa",
@@ -3021,10 +3033,10 @@
     return found.flatMap((issue) => {
       const k = ISSUE_KEYS[issue.type];
       if (!k) return [];
-      const text = t(`vl.issue.${k}`, { voices: issue.voices.map((v) => voiceName(v, a.length)).join(t("vl.and")) });
-      if (seen.has(text)) return [];
-      seen.add(text);
-      return [{ text, key: k }];
+      const text2 = t(`vl.issue.${k}`, { voices: issue.voices.map((v) => voiceName(v, a.length)).join(t("vl.and")) });
+      if (seen.has(text2)) return [];
+      seen.add(text2);
+      return [{ text: text2, key: k }];
     });
   }
   function analyzeVoiceLeading(fromNames, toNames, key, fromSymbol = null, toSymbol = null) {
@@ -3467,7 +3479,7 @@
   }
   function playPreview(midis, duration) {
     if (!midis.length) return;
-    onPreview(midis, duration, true);
+    onPreview(midis, duration);
     const inst = playableInstrument();
     if (!inst) return;
     whenRunning(() => {
@@ -3580,31 +3592,21 @@
     pedalDown2 = down;
     send([status(176), 64, down ? 127 : 0]);
   }
-  function outPreview(notes2, seconds, cut) {
+  function outPreview(notes2, seconds) {
     if (!notes2.length) return;
-    if (cut) {
-      if (previewTimer) {
-        clearTimeout(previewTimer);
-        previewTimer = null;
-      }
+    if (previewTimer) clearTimeout(previewTimer);
+    const end = () => {
+      previewTimer = null;
       for (const n of previewNotes) if (sounding2.has(n)) noteOff(n);
       previewNotes = [];
-    }
+    };
+    end();
     for (const n of notes2) {
       if (sounding2.has(n)) noteOff(n);
       noteOn(n, getPref("piano-velocity"));
     }
-    const these = notes2;
-    previewNotes = [.../* @__PURE__ */ new Set([...previewNotes, ...notes2])];
-    const end = () => {
-      for (const n of these) if (previewNotes.includes(n) && sounding2.has(n)) noteOff(n);
-      previewNotes = previewNotes.filter((n) => !these.includes(n));
-    };
-    if (cut) previewTimer = setTimeout(() => {
-      previewTimer = null;
-      end();
-    }, seconds * 1e3);
-    else setTimeout(end, seconds * 1e3);
+    previewNotes = [...new Set(notes2)];
+    previewTimer = setTimeout(end, seconds * 1e3);
   }
   function getOutputSettings() {
     return { port: preferred.name ? { id: preferred.id ?? "", name: preferred.name } : null, channel, thru };
@@ -3688,7 +3690,7 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
     placed.forEach((p, i) => {
       if (i > 0) p.y = Math.min(p.y, placed[i - 1].y - gap);
     });
-    return placed.map(({ y, text }) => ({ y, text }));
+    return placed.map(({ y, text: text2 }) => ({ y, text: text2 }));
   }
   function lineBox(p) {
     if (p?.tagName.toLowerCase() === "line") {
@@ -3730,7 +3732,7 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
     const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
     g.setAttribute("class", "staff-names");
     g.setAttribute("stroke", "none");
-    for (const { y, text } of placeNames(noteNames, labels, clef, staves, size)) {
+    for (const { y, text: text2 } of placeNames(noteNames, labels, clef, staves, size)) {
       const el2 = document.createElementNS("http://www.w3.org/2000/svg", "text");
       el2.setAttribute("x", String(right + size));
       el2.setAttribute("y", String(y));
@@ -3739,7 +3741,7 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
       el2.setAttribute("font-weight", "400");
       el2.setAttribute("fill", "currentColor");
       el2.setAttribute("fill-opacity", "0.8");
-      el2.textContent = text;
+      el2.textContent = text2;
       g.appendChild(el2);
     }
     svg.appendChild(g);
@@ -3806,15 +3808,15 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
     }
     return tryUMT("fretboard scale shapes", () => UMT.getFretboardScaleShapes(info2.scale, tuning, { system }), []).map((s) => ({ name: s.name, frets: s.frets, degrees: s.degrees, baseFret: s.baseFret, span: s.span }));
   }
-  function neckWindows(whole, size = 4) {
+  function neckWindows(whole2, size = 4) {
     const windows = [];
-    for (let base = 1; base <= whole.span; base += size) {
-      const top = Math.min(base + size - 1, whole.span);
+    for (let base = 1; base <= whole2.span; base += size) {
+      const top = Math.min(base + size - 1, whole2.span);
       const inside = (f) => f >= (base === 1 ? 0 : base) && f <= top;
       windows.push({
         name: "",
-        frets: whole.frets.map((fs) => fs.filter(inside)),
-        degrees: whole.degrees.map((ds, i) => ds.filter((_, k) => inside(whole.frets[i][k]))),
+        frets: whole2.frets.map((fs) => fs.filter(inside)),
+        degrees: whole2.degrees.map((ds, i) => ds.filter((_, k) => inside(whole2.frets[i][k]))),
         baseFret: base,
         span: top - base + 1
       });
@@ -3931,8 +3933,8 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
   }
 
   // src/ui/html.ts
-  function escapeHtml(text) {
-    return text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  function escapeHtml(text2) {
+    return text2.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   }
 
   // src/diagrams/guitar.ts
@@ -4035,9 +4037,9 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
     showChordName = v;
   }
   var SOLFEGE = { do: "C", re: "D", mi: "E", fa: "F", sol: "G", la: "A", si: "B" };
-  function readStringNote(text) {
-    const m = text.trim().toLowerCase().match(/^(do|re|mi|fa|sol|la|si)([#b]?)$/);
-    return m ? SOLFEGE[m[1]] + m[2] : normalizeNoteName(text);
+  function readStringNote(text2) {
+    const m = text2.trim().toLowerCase().match(/^(do|re|mi|fa|sol|la|si)([#b]?)$/);
+    return m ? SOLFEGE[m[1]] + m[2] : normalizeNoteName(text2);
   }
   function whereLabel(frets) {
     const fretted = frets.filter((f) => f > 0);
@@ -4182,8 +4184,8 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
   function neckPositions(noteNames, open3, split) {
     const midi = noteNames.map(noteNameToMidi).filter((n) => n !== null);
     const frets = open3.map((o) => midi.map((n) => n - o).filter((f) => f >= 0 && f <= NECK_FRETS));
-    const whole = { name: "", frets, degrees: frets.map((fs) => fs.map(() => 0)), baseFret: 1, span: NECK_FRETS };
-    return split ? neckWindows(whole) : [whole];
+    const whole2 = { name: "", frets, degrees: frets.map((fs) => fs.map(() => 0)), baseFret: 1, span: NECK_FRETS };
+    return split ? neckWindows(whole2) : [whole2];
   }
   function neckSvg(pos, noteNames, open3, preferFlats, vertical) {
     const spelled = new Map(noteNames.map((n) => [noteNameToMidi(n), n.replace(/-?\d+$/, "")]));
@@ -4204,13 +4206,13 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
     if (pos.span > REACH) parts.push(t("strings.scale.wide", { n: pos.span }));
     return parts.join(" \xB7 ");
   }
-  function scaleSvg(pos, info2, open3, noteNames, whole, vertical) {
+  function scaleSvg(pos, info2, open3, noteNames, whole2, vertical) {
     const sounding3 = new Set(noteNames.map(noteNameToMidi).filter((m) => m !== null).map((m) => m % 12));
     const chordColor = functionColor(scaleChordFn);
     const dotColors = pos.frets.map((fs, i) => fs.map((f, k) => sounding3.has((open3[i] + f) % 12) ? chordColor : pos.degrees[i][k] === 1 ? color("fret-dot") : color("scale-dot")));
     const dotLabels = pos.degrees.map((ds) => ds.map((d) => scaleLabelMode === "degrees" ? info2.degreeLabels[d - 1] ?? "" : scaleLabelMode === "notes" ? info2.names[d - 1] ?? "" : ""));
     const high = Math.max(...pos.frets.flat());
-    const numFrets = whole ? NECK_FRETS : Math.max(4, high - pos.baseFret + 1);
+    const numFrets = whole2 ? NECK_FRETS : Math.max(4, high - pos.baseFret + 1);
     const style = { ...neckStyle(true, vertical), numFrets, showNoteNames: false, showOpenNotes: true, showFingerNumbers: false, dotColor: color("scale-dot") };
     return tryUMT("scale", () => Notae.renderFretboard({ name: "", frets: pos.frets, baseFret: pos.baseFret, dotColors, dotLabels, tuning: guitarStringTuning }, style), "");
   }
@@ -4561,6 +4563,28 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
     el2.innerHTML = (chord ? fieldRow("roman", roman) + fieldRow("function", func_) + fieldRow("figbass", figuredBass) + fieldRow("voicing", voicing) + fieldRow("diatonic", diatonic) + fieldRow("scales", scales) + fieldRow("cadence", cadence) : "") + extra + optionalRow("fits", fits) + optionalRow("plr", plr) + optionalRow("voices", voices2) + optionalRow("rules", rules) + optionalRow("secondary", secondary) + optionalRow("subs", subs) + optionalRow("upper", upper) + optionalRow("slash", slash) + optionalRow("movable", noteSet2?.syllables?.length ? noteSet2.syllables.join(" ") : null) + optionalRow("forte", noteSet2?.forte ?? null);
   }
 
+  // src/ui/undo.ts
+  var UNDO_MS = 5e3;
+  var current = null;
+  function dismiss() {
+    if (!current) return;
+    clearTimeout(current.timer);
+    current.el.remove();
+    current = null;
+  }
+  function showUndo(message, undo) {
+    dismiss();
+    const el2 = document.createElement("div");
+    el2.className = "undo-toast";
+    el2.innerHTML = `<span>${escapeHtml(message)}</span><button class="undo-btn">${escapeHtml(t("undo"))}</button>`;
+    el2.querySelector("button").addEventListener("click", () => {
+      dismiss();
+      undo();
+    });
+    document.body.appendChild(el2);
+    current = { el: el2, timer: window.setTimeout(dismiss, UNDO_MS) };
+  }
+
   // src/ui/fit.ts
   function fitSvg(svg, crop = false) {
     if (!svg) return;
@@ -4585,7 +4609,7 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
   var pendingSounding = false;
   var lastSaid = "";
   var lastId = "";
-  function announce(text, delay = 350, sounding3) {
+  function announce(text2, delay = 350, sounding3) {
     if (typeof document === "undefined") return;
     if (!live) {
       live = document.createElement("div");
@@ -4603,9 +4627,9 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
     pendingSounding = sounding3 !== void 0;
     pending = setTimeout(() => {
       pending = null;
-      if (text === lastSaid) return;
-      lastSaid = text;
-      live.textContent = text;
+      if (text2 === lastSaid) return;
+      lastSaid = text2;
+      live.textContent = text2;
     }, delay);
   }
   function silence() {
@@ -4684,26 +4708,79 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
     return false;
   }
 
-  // src/ui/undo.ts
-  var UNDO_MS = 5e3;
-  var current = null;
-  function dismiss() {
-    if (!current) return;
-    clearTimeout(current.timer);
-    current.el.remove();
-    current = null;
+  // src/ui/export.ts
+  var CONTAINERS = {
+    staff: "#staff-container",
+    cof: "#cof-container",
+    guitar: "#guitar-container",
+    piano: "#piano-container",
+    iso: "#iso-container"
+  };
+  var PAD = 4;
+  function diagramSvg(target) {
+    const source = document.querySelector(`${CONTAINERS[target]} svg`);
+    if (!source) return null;
+    const bb = source.getBBox();
+    if (!bb.width || !bb.height) return null;
+    const rect = source.getBoundingClientRect();
+    const vb = source.viewBox.baseVal;
+    const units = vb && vb.width ? vb.width : parseFloat(source.getAttribute("width") ?? "") || rect.width;
+    const screenScale = rect.width / units || 1;
+    const x = bb.x - PAD, y = bb.y - PAD, w = bb.width + 2 * PAD, h = bb.height + 2 * PAD;
+    const copy = source.cloneNode(true);
+    copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    copy.removeAttribute("style");
+    if (target === "cof" && vb?.width) {
+      const disc = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      disc.setAttribute("cx", String(vb.width / 2));
+      disc.setAttribute("cy", String(vb.height / 2));
+      disc.setAttribute("r", String(vb.width * 0.43));
+      disc.setAttribute("fill", getComputedStyle(document.body).backgroundColor);
+      copy.insertBefore(disc, copy.firstChild);
+    }
+    copy.setAttribute("viewBox", `${x} ${y} ${w} ${h}`);
+    const width = Math.round(w * screenScale), height = Math.round(h * screenScale);
+    copy.setAttribute("width", String(width));
+    copy.setAttribute("height", String(height));
+    copy.style.color = getComputedStyle(source).color;
+    copy.style.fontFamily = getComputedStyle(source).fontFamily;
+    return { svg: new XMLSerializer().serializeToString(copy), width, height };
   }
-  function showUndo(message, undo) {
-    dismiss();
-    const el2 = document.createElement("div");
-    el2.className = "undo-toast";
-    el2.innerHTML = `<span>${escapeHtml(message)}</span><button class="undo-btn">${escapeHtml(t("undo"))}</button>`;
-    el2.querySelector("button").addEventListener("click", () => {
-      dismiss();
-      undo();
-    });
-    document.body.appendChild(el2);
-    current = { el: el2, timer: window.setTimeout(dismiss, UNDO_MS) };
+  function download(blob, name) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1e3);
+  }
+  var fileName = (target, label, ext) => `modus-${target}${label ? "-" + label.replace(/[^\w#-]+/g, "_") : ""}.${ext}`;
+  async function exportDiagram(target, format, label, scale = 3) {
+    const d = diagramSvg(target);
+    if (!d) return false;
+    const svgBlob = new Blob([d.svg], { type: "image/svg+xml" });
+    if (format === "svg") {
+      download(svgBlob, fileName(target, label, "svg"));
+      return true;
+    }
+    const url = URL.createObjectURL(svgBlob);
+    try {
+      const img = new Image();
+      await new Promise((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = reject;
+        img.src = url;
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = d.width * scale;
+      canvas.height = d.height * scale;
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      const png = await new Promise((r) => canvas.toBlob(r, "image/png"));
+      if (!png) return false;
+      download(png, fileName(target, label, "png"));
+      return true;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
   }
 
   // src/input/pitch.ts
@@ -5117,8 +5194,8 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
   }
 
   // src/metronome/pattern.ts
-  function parseMeter(text) {
-    const m = text.replace(/\s/g, "").match(/^(\d+(?:\+\d+)*)\/(\d+)$/);
+  function parseMeter(text2) {
+    const m = text2.replace(/\s/g, "").match(/^(\d+(?:\+\d+)*)\/(\d+)$/);
     if (!m) return null;
     const numerators = m[1].split("+").map(Number);
     const denominator = Number(m[2]);
@@ -5379,7 +5456,7 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
     const n = a.degreeNumber;
     if (!roman || roman === "?" || !n || n < 1 || n > 7) return null;
     const vars = { chord: chordLabel(symbol), roman, key: keyLabel(key), nth: nth(n) };
-    const withDo = (text) => ({ term: roman, text: getPref("movable-do") ? `${text} ${movableDo(symbol, key)}` : text });
+    const withDo = (text2) => ({ term: roman, text: getPref("movable-do") ? `${text2} ${movableDo(symbol, key)}` : text2 });
     const acc = roman.match(/^([b#♭♯])/)?.[1];
     if (acc) {
       const flat = acc === "b" || acc === "\u266D";
@@ -5492,8 +5569,8 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
     if (fig) out.push({ term: t("ex.term.figbass", { fig: a.figuredBass || "5/3" }), text: `${t(fig)} ${t("ex.fig.intro")}` });
     out.push(...voicingEntries(detection.notes, symbol));
     if (a.cadence) {
-      const text = explainCadence(a.cadence);
-      if (text) out.push({ term: cadenceLabel(a.cadence), text, links: cadenceLinks(a.cadence) });
+      const text2 = explainCadence(a.cadence);
+      if (text2) out.push({ term: cadenceLabel(a.cadence), text: text2, links: cadenceLinks(a.cadence) });
     }
     if (a.transformation && prevSymbol) {
       out.push({ term: a.transformation, text: t("ex.plr", { chord: chordLabel(symbol), prev: chordLabel(prevSymbol), path: a.transformation }) });
@@ -5558,8 +5635,8 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
       sessionStorage.removeItem(CARRY_KEY);
     } catch {
     }
-    const list = Array.isArray(carried) ? carried : [];
-    if (list.length && list.every((e) => e && typeof e.id === "string" && typeof e.symbol === "string" && Array.isArray(e.notes))) restoreEntries(list);
+    const list2 = Array.isArray(carried) ? carried : [];
+    if (list2.length && list2.every((e) => e && typeof e.id === "string" && typeof e.symbol === "string" && Array.isArray(e.notes))) restoreEntries(list2);
   }
   function addEntry(symbol, notes2, time) {
     const entry = { id: newId(), symbol, notes: notes2, ...time };
@@ -5571,16 +5648,27 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
     lastAutoAppended = entries[0]?.symbol ?? null;
     onChange3(entries);
   }
-  function restoreEntries(list) {
-    entries = list.slice(0, getPref("history-max"));
+  function restoreEntries(list2) {
+    entries = list2.slice(0, getPref("history-max"));
     lastAutoAppended = entries[0]?.symbol ?? null;
     onChange3(entries);
+  }
+  function putBack(before, gone) {
+    const list2 = [...entries];
+    const at = (id) => list2.findIndex((e) => e.id === id);
+    for (let i = before.length - 1; i >= 0; i--) {
+      const e = before[i];
+      if (!gone.has(e.id) || at(e.id) !== -1) continue;
+      const older = before.slice(i + 1).find((o) => at(o.id) !== -1);
+      list2.splice(older ? at(older.id) : list2.length, 0, e);
+    }
+    restoreEntries(list2);
   }
   function clearHistoryWithUndo() {
     if (!entries.length) return;
     const before = entries;
     clearHistory();
-    showUndo(t("history.cleared", { n: before.length }), () => restoreEntries(before));
+    showUndo(t("history.cleared", { n: before.length }), () => putBack(before, new Set(before.map((e) => e.id))));
   }
   function clearHistory() {
     entries = [];
@@ -5660,7 +5748,7 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
       const remove = () => {
         const before = entries;
         removeEntry(entry.id);
-        showUndo(t("history.removed", { chord: chordLabel(entry.symbol) }), () => restoreEntries(before));
+        showUndo(t("history.removed", { chord: chordLabel(entry.symbol) }), () => putBack(before, /* @__PURE__ */ new Set([entry.id])));
       };
       chip2.addEventListener("contextmenu", (e) => {
         e.preventDefault();
@@ -6096,17 +6184,11 @@ ${explainCadence(cadence)}` : "");
   }
   function exportSettings() {
     const body = JSON.stringify({ app: "modus", kind: "settings", version: 1, data: settingsSnapshot() }, null, 2);
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([body], { type: "application/json" }));
-    a.download = "modus-settings.json";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1e3);
+    download(new Blob([body], { type: "application/json" }), "modus-settings.json");
   }
-  function readSettingsFile(text) {
+  function readSettingsFile(text2) {
     try {
-      const f = JSON.parse(text);
+      const f = JSON.parse(text2);
       if (f?.app !== "modus" || f?.kind !== "settings" || typeof f.data !== "object" || !f.data) return null;
       const out = {};
       for (const [k, v] of Object.entries(f.data)) if (typeof v === "string" && !isDataKey(k)) out[k] = v;
@@ -6284,13 +6366,13 @@ ${explainCadence(cadence)}` : "");
     if (!holder) return;
     picking = { holder, from };
     layer.querySelector(".set-pick-title").textContent = from.querySelector(".set-label")?.textContent ?? "";
-    const list = layer.querySelector(".set-pick-list");
+    const list2 = layer.querySelector(".set-pick-list");
     const single = holder instanceof HTMLSelectElement;
-    list.setAttribute("role", single ? "radiogroup" : "group");
-    list.innerHTML = single ? [...holder.options].map((o) => `<button type="button" class="set-pick-option" role="radio" aria-checked="${o.selected}" data-pick-value="${escapeHtml(o.value)}"${o.disabled ? " disabled" : ""}><span class="set-radio" aria-hidden="true"></span>${escapeHtml(o.textContent ?? "")}</button>`).join("") : [...holder.querySelectorAll("input")].map((b) => `<label class="set-pick-option"><input type="checkbox" data-pick-check="${escapeHtml(b.value)}"${b.checked ? " checked" : ""}>${escapeHtml(b.dataset.label ?? b.value)}</label>`).join("");
+    list2.setAttribute("role", single ? "radiogroup" : "group");
+    list2.innerHTML = single ? [...holder.options].map((o) => `<button type="button" class="set-pick-option" role="radio" aria-checked="${o.selected}" data-pick-value="${escapeHtml(o.value)}"${o.disabled ? " disabled" : ""}><span class="set-radio" aria-hidden="true"></span>${escapeHtml(o.textContent ?? "")}</button>`).join("") : [...holder.querySelectorAll("input")].map((b) => `<label class="set-pick-option"><input type="checkbox" data-pick-check="${escapeHtml(b.value)}"${b.checked ? " checked" : ""}>${escapeHtml(b.dataset.label ?? b.value)}</label>`).join("");
     layer.querySelector(".set-pick-foot").hidden = single;
     layer.hidden = false;
-    (list.querySelector('[aria-checked="true"], input') ?? list.querySelector("button"))?.focus();
+    (list2.querySelector('[aria-checked="true"], input') ?? list2.querySelector("button"))?.focus();
   }
   function closePicker() {
     if (!picking) return false;
@@ -6343,8 +6425,8 @@ ${explainCadence(cadence)}` : "");
     el2.querySelectorAll(".set-section").forEach((sec) => {
       let shown = 0;
       sec.querySelectorAll(".set-row").forEach((r) => {
-        const text = (r.dataset.search ?? "").normalize("NFD").replace(/\p{M}/gu, "");
-        r.hidden = !text.includes(query);
+        const text2 = (r.dataset.search ?? "").normalize("NFD").replace(/\p{M}/gu, "");
+        r.hidden = !text2.includes(query);
         if (!r.hidden) shown++;
       });
       sec.hidden = shown === 0;
@@ -6399,12 +6481,12 @@ ${explainCadence(cadence)}` : "");
         sources.set(id, e);
         rows.push(row(`<div class="set-label">${escapeHtml(name)}</div>`, "", `<div class="set-strings">${[...e.querySelectorAll("input")].map((input, i) => `<input class="set-string" data-mir="strings" data-mir-of="${id}" data-i="${i}" value="${escapeHtml(input.value)}" aria-label="${escapeHtml(input.getAttribute("aria-label") ?? "")}" maxlength="4" autocomplete="off" spellcheck="false">`).join("")}</div>`, `${title} ${name}`));
       } else if (e.matches(".menu-item")) {
-        const text = e.querySelector(".menu-label")?.textContent?.trim() ?? "";
-        const name = e.dataset.name ?? text;
+        const text2 = e.querySelector(".menu-label")?.textContent?.trim() ?? "";
+        const name = e.dataset.name ?? text2;
         sources.set(id, e);
         rows.push(row(
           `<label class="set-label" for="${id}">${escapeHtml(name)}</label>`,
-          [name !== text ? text : "", e.title].filter(Boolean).join(". "),
+          [name !== text2 ? text2 : "", e.title].filter(Boolean).join(". "),
           `<input type="checkbox" id="${id}" class="set-check" role="switch" data-mir="item"${pressed(e) ? " checked" : ""}>`,
           `${title} ${name}`
         ));
@@ -6784,6 +6866,7 @@ ${explainCadence(cadence)}` : "");
     trigger.setAttribute("aria-expanded", "true");
     current2 = { pop, trigger };
     pop.onOpen?.();
+    if (!sheet && anchor.closest(".module-body")) pop.menu.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   function closePopover() {
     if (!current2) return;
@@ -7456,12 +7539,12 @@ ${explainCadence(cadence)}` : "");
   }
   var WIDE = 7;
   function twoColumns(grid3) {
-    const list = [...grid3].sort(byPosition);
+    const list2 = [...grid3].sort(byPosition);
     const out = [];
     let y = 0;
-    for (let i = 0; i < list.length; i++) {
-      const a = list[i];
-      const b = list[i + 1];
+    for (let i = 0; i < list2.length; i++) {
+      const a = list2[i];
+      const b = list2[i + 1];
       if (a.w >= WIDE || !b || b.w >= WIDE) {
         out.push({ id: a.id, x: 0, y, w: 2, h: a.h });
         y += a.h;
@@ -7801,7 +7884,7 @@ ${explainCadence(cadence)}` : "");
   var layoutListeners = [];
   function loadSavedLayouts() {
     const raw = loadJSON("layouts", {});
-    const out = {};
+    const out = /* @__PURE__ */ Object.create(null);
     if (raw && typeof raw === "object") {
       for (const [name, value] of Object.entries(raw)) {
         const g = parseGrid(value, MODULE_IDS);
@@ -8029,7 +8112,7 @@ ${explainCadence(cadence)}` : "");
   var steps = (minus, plus) => `<div class="menu-row"><span class="menu-label">${t("menu.size")}</span>
     <button type="button" id="${minus}" class="menu-step" title="${t("ctrl.smaller")}">\u2212</button>
     <button type="button" id="${plus}" class="menu-step" title="${t("ctrl.larger")}">+</button></div>`;
-  var heading = (text) => `<div class="menu-heading">${escapeHtml(text)}</div>`;
+  var heading = (text2) => `<div class="menu-heading">${escapeHtml(text2)}</div>`;
   function panelMenu(id, fieldsVisible) {
     const own = ownMenu(id, fieldsVisible);
     const prefs = prefMenuHtml(id);
@@ -8380,9 +8463,9 @@ ${explainCadence(cadence)}` : "");
       if (preset) applyPreset(preset);
       else if (saved !== void 0 && savedLayouts[saved]) setGrid(savedLayouts[saved].map((c) => ({ ...c })));
       else if (del !== void 0) {
-        delete savedLayouts[del];
-        save("layouts", savedLayouts);
-        renderLayoutMenu();
+        const was = savedLayouts[del];
+        storeLayout(del, null);
+        if (was) showUndo(t("layout.deleted", { name: del }), () => storeLayout(del, was));
       } else if (el2.id === "layout-save") saveCurrentAs();
     });
     menu.addEventListener("keydown", (e) => {
@@ -8411,8 +8494,8 @@ ${explainCadence(cadence)}` : "");
       if (!menu) return [];
       const panel = t(`module.${id}`);
       return [...menu.querySelectorAll(".menu-item, .menu-step, .menu-chip")].map((el2) => {
-        const text = el2.classList.contains("menu-step") ? `${t("menu.size")} ${el2.textContent}` : el2.dataset.label ?? (el2.querySelector(".menu-label") ?? el2).textContent ?? "";
-        return { label: `${panel}: ${text.trim()}`, hint: el2.getAttribute("aria-pressed") === "true" ? t("cmd.on") : t("cmd.menu"), run: () => el2.click() };
+        const text2 = el2.classList.contains("menu-step") ? `${t("menu.size")} ${el2.textContent}` : el2.dataset.label ?? (el2.querySelector(".menu-label") ?? el2).textContent ?? "";
+        return { label: `${panel}: ${text2.trim()}`, hint: el2.getAttribute("aria-pressed") === "true" ? t("cmd.on") : t("cmd.menu"), run: () => el2.click() };
       });
     });
   }
@@ -8423,7 +8506,14 @@ ${explainCadence(cadence)}` : "");
       input?.classList.add("invalid");
       return;
     }
-    savedLayouts[name] = grid2.map((c) => ({ ...c }));
+    const was = savedLayouts[name];
+    dismiss();
+    storeLayout(name, grid2.map((c) => ({ ...c })));
+    if (was) showUndo(t("layout.replaced", { name }), () => storeLayout(name, was));
+  }
+  function storeLayout(name, layout) {
+    if (layout) savedLayouts[name] = layout;
+    else delete savedLayouts[name];
     save("layouts", savedLayouts);
     renderLayoutMenu();
   }
@@ -8746,81 +8836,6 @@ ${explainCadence(cadence)}` : "");
     return true;
   }
 
-  // src/ui/export.ts
-  var CONTAINERS = {
-    staff: "#staff-container",
-    cof: "#cof-container",
-    guitar: "#guitar-container",
-    piano: "#piano-container",
-    iso: "#iso-container"
-  };
-  var PAD = 4;
-  function diagramSvg(target) {
-    const source = document.querySelector(`${CONTAINERS[target]} svg`);
-    if (!source) return null;
-    const bb = source.getBBox();
-    if (!bb.width || !bb.height) return null;
-    const rect = source.getBoundingClientRect();
-    const vb = source.viewBox.baseVal;
-    const units = vb && vb.width ? vb.width : parseFloat(source.getAttribute("width") ?? "") || rect.width;
-    const screenScale = rect.width / units || 1;
-    const x = bb.x - PAD, y = bb.y - PAD, w = bb.width + 2 * PAD, h = bb.height + 2 * PAD;
-    const copy = source.cloneNode(true);
-    copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    copy.removeAttribute("style");
-    if (target === "cof" && vb?.width) {
-      const disc = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-      disc.setAttribute("cx", String(vb.width / 2));
-      disc.setAttribute("cy", String(vb.height / 2));
-      disc.setAttribute("r", String(vb.width * 0.43));
-      disc.setAttribute("fill", getComputedStyle(document.body).backgroundColor);
-      copy.insertBefore(disc, copy.firstChild);
-    }
-    copy.setAttribute("viewBox", `${x} ${y} ${w} ${h}`);
-    const width = Math.round(w * screenScale), height = Math.round(h * screenScale);
-    copy.setAttribute("width", String(width));
-    copy.setAttribute("height", String(height));
-    copy.style.color = getComputedStyle(source).color;
-    copy.style.fontFamily = getComputedStyle(source).fontFamily;
-    return { svg: new XMLSerializer().serializeToString(copy), width, height };
-  }
-  function download(blob, name) {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1e3);
-  }
-  var fileName = (target, label, ext) => `modus-${target}${label ? "-" + label.replace(/[^\w#-]+/g, "_") : ""}.${ext}`;
-  async function exportDiagram(target, format, label, scale = 3) {
-    const d = diagramSvg(target);
-    if (!d) return false;
-    const svgBlob = new Blob([d.svg], { type: "image/svg+xml" });
-    if (format === "svg") {
-      download(svgBlob, fileName(target, label, "svg"));
-      return true;
-    }
-    const url = URL.createObjectURL(svgBlob);
-    try {
-      const img = new Image();
-      await new Promise((resolve, reject) => {
-        img.onload = () => resolve();
-        img.onerror = reject;
-        img.src = url;
-      });
-      const canvas = document.createElement("canvas");
-      canvas.width = d.width * scale;
-      canvas.height = d.height * scale;
-      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-      const png = await new Promise((r) => canvas.toBlob(r, "image/png"));
-      if (!png) return false;
-      download(png, fileName(target, label, "png"));
-      return true;
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  }
-
   // src/diagrams/key-explorer.ts
   var functionName = (fn) => fn === "unknown" ? t("fn.unknownLong") : t(`fn.${fn}`);
   var describe = (c) => [c.roman, c.secondary && t("keyPanel.also", { roman: c.secondary }), functionName(c.function)].filter(Boolean).join(" \xB7 ");
@@ -9046,6 +9061,29 @@ ${explainCadence(cadence)}` : "");
     sections.splice(before ? toIdx : toIdx + 1, 0, moved);
     return { ...song, sections };
   }
+  function putBack2(list2, before, id) {
+    const i = before.findIndex((x) => x.id === id);
+    if (i === -1 || list2.some((x) => x.id === id)) return list2;
+    let at = 0;
+    for (let j = i - 1; j >= 0 && !at; j--) at = list2.findIndex((x) => x.id === before[j].id) + 1;
+    return [...list2.slice(0, at), before[i], ...list2.slice(at)];
+  }
+  function restoreRemoved(now, before, id) {
+    if (before.sections.some((s) => s.id === id)) return { ...now, sections: putBack2(now.sections, before.sections, id) };
+    const was = before.sections.find((s) => s.measures.some((m) => m.id === id || m.chords.some((c) => c.id === id)));
+    if (!was) return now;
+    const bar = was.measures.find((m) => m.chords.some((c) => c.id === id));
+    return {
+      ...now,
+      sections: now.sections.map((s) => {
+        if (s.id !== was.id) return s;
+        if (!bar) return { ...s, measures: putBack2(s.measures, was.measures, id) };
+        if (s.measures.some((m) => m.id === bar.id)) return { ...s, measures: s.measures.map((m) => m.id === bar.id ? { ...m, chords: putBack2(m.chords, bar.chords, id) } : m) };
+        const last = s.measures.length - 1, chord = bar.chords.find((c) => c.id === id);
+        return { ...s, measures: s.measures.map((m, i) => i === last ? { ...m, chords: [...m.chords, chord] } : m) };
+      })
+    };
+  }
   function computeMeasureNumbers(song) {
     const map = /* @__PURE__ */ new Map();
     let n = 1;
@@ -9056,12 +9094,15 @@ ${explainCadence(cadence)}` : "");
     }
     return map;
   }
-  function parseProgressionText(text) {
-    return text.split(/[\s,\n|]+/).map((t2) => t2.trim()).filter(Boolean);
+  function parseProgressionText(text2) {
+    return text2.split(/[\s,\n|]+/).map((t2) => t2.trim()).filter(Boolean);
   }
-  function parseProgressionMeasures(text) {
-    if (!text.includes("|")) return parseProgressionText(text).map((sym) => [sym]);
-    return text.split("|").map(parseProgressionText).filter((m) => m.length > 0);
+  function parseProgressionMeasures(text2) {
+    if (!text2.includes("|")) return parseProgressionText(text2).map((sym) => [sym]);
+    const bars = text2.replace(/\|[^\S\n]*\n\s*\|/g, "|").split(/\|+/).map(parseProgressionText);
+    if (!bars[0].length) bars.shift();
+    if (bars.length && !bars[bars.length - 1].length) bars.pop();
+    return bars;
   }
   function appendProgression(song, sectionId, measures) {
     return {
@@ -9100,7 +9141,10 @@ ${explainCadence(cadence)}` : "");
     };
   }
   function sectionAsText(section2, label = (s) => s) {
-    return section2.measures.map((m) => m.chords.filter((c) => c.symbol).map((c) => label(c.symbol)).join(" ")).filter(Boolean).join(" | ");
+    const bars = section2.measures.map((m) => m.chords.filter((c) => c.symbol).map((c) => label(c.symbol)).join(" "));
+    if (bars.length < 2) return bars.join("");
+    const text2 = bars.join(" | ").replace(/ {2,}/g, " ");
+    return bars[0] && bars[bars.length - 1] ? text2 : `| ${text2.trim()} |`;
   }
   function computeDegree(chordSymbol, activeKey) {
     if (!activeKey || !chordSymbol) return "\u2014";
@@ -9111,20 +9155,12 @@ ${explainCadence(cadence)}` : "");
   }
   var isValidChordSymbol = isKnownChord;
   var SEMITONE_NAMES_SHARP = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-  function transposeRoot(root2, semitones, preferSharps) {
-    const names = preferSharps ? SEMITONE_NAMES_SHARP : PITCH_NAMES_FLAT;
-    const all = [...SEMITONE_NAMES_SHARP, ...PITCH_NAMES_FLAT];
-    const idx = all.indexOf(root2);
-    if (idx === -1) return root2;
-    return names[((idx % 12 + semitones) % 12 + 12) % 12];
-  }
   function transposeSong(song, semitones, targetKey) {
-    const preferSharps = keyPrefersSharps(targetKey);
-    const names = preferSharps ? SEMITONE_NAMES_SHARP : PITCH_NAMES_FLAT;
+    const names = keyPrefersSharps(targetKey) ? SEMITONE_NAMES_SHARP : PITCH_NAMES_FLAT;
     const transposePart = (part) => {
-      const m = part.match(/^([A-G][b#]?)/);
-      if (!m) return part;
-      return transposeRoot(m[1], semitones, preferSharps) + part.slice(m[1].length);
+      const root2 = chordRoot(part);
+      if (!root2) return part;
+      return names[((pitchClassOf(root2) + semitones) % 12 + 12) % 12] + part.slice(root2.length);
     };
     const transposeSymbol = (symbol) => symbol.split("/").map(transposePart).join("/");
     const transposeNote = (note) => {
@@ -9179,14 +9215,142 @@ ${explainCadence(cadence)}` : "");
     return `${pattern2}`;
   }
 
+  // src/song/playback.ts
+  var DEFAULT_TEMPO = 100;
+  var DEFAULT_BEATS = 4;
+  var TEMPO_RANGE = [40, 240];
+  var BEATS_RANGE = [1, 12];
+  var songTempo = (song) => song.tempo ?? DEFAULT_TEMPO;
+  var songBeats = (song) => song.beatsPerBar ?? DEFAULT_BEATS;
+  function songSchedule(song, fromChordId = null) {
+    const beatsPerBar = songBeats(song);
+    const steps2 = [];
+    let start = 0;
+    for (const section2 of song.sections) {
+      for (let r = 0; r < Math.max(1, section2.repeatCount); r++) {
+        for (const measure of section2.measures) {
+          const chords = measure.chords;
+          if (!chords.length) {
+            steps2.push({ chordId: null, sectionId: section2.id, symbol: null, start, beats: beatsPerBar });
+            start += beatsPerBar;
+            continue;
+          }
+          const each = beatsPerBar / chords.length;
+          for (const c of chords) {
+            steps2.push({ chordId: c.id, sectionId: section2.id, symbol: c.symbol && c.valid ? c.symbol : null, notes: c.notes, start, beats: each });
+            start += each;
+          }
+        }
+      }
+    }
+    const from = fromChordId ? steps2.findIndex((s) => s.chordId === fromChordId) : -1;
+    if (from <= 0) return steps2;
+    const offset = steps2[from].start;
+    return steps2.slice(from).map((s) => ({ ...s, start: s.start - offset }));
+  }
+  var timer3 = null;
+  var onEnd = null;
+  var isSongPlaying = () => timer3 !== null;
+  function playSchedule(steps2, tempo, h) {
+    stopSong();
+    if (!steps2.length) {
+      h.end();
+      return;
+    }
+    const beatMs = 6e4 / tempo;
+    const t0 = performance.now();
+    onEnd = h.end;
+    let previous = null;
+    const run = (i) => {
+      if (i >= steps2.length) {
+        stopSong();
+        return;
+      }
+      const s = steps2[i];
+      h.step(s, previous, s.beats * beatMs / 1e3);
+      if (s.symbol) previous = s;
+      const next = i + 1 < steps2.length ? steps2[i + 1].start : s.start + s.beats;
+      timer3 = setTimeout(() => run(i + 1), Math.max(0, t0 + next * beatMs - performance.now()));
+    };
+    timer3 = setTimeout(() => run(0), 0);
+  }
+  function stopSong() {
+    if (timer3) clearTimeout(timer3);
+    timer3 = null;
+    const end = onEnd;
+    onEnd = null;
+    end?.();
+  }
+
+  // src/song/file.ts
+  var COLORS = ["intro", "verse", "prechorus", "chorus", "bridge", "outro", "custom"];
+  function songsFile(songs) {
+    return JSON.stringify({ app: "modus", kind: "songs", version: 1, songs }, null, 2);
+  }
+  function songsFileName(title) {
+    const name = title?.replace(/[\\/:*?"<>|\p{Cc}]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+    return title === void 0 ? "modus-songs.json" : `${name || "song"}.modus.json`;
+  }
+  var text = (v) => typeof v === "string" ? v : "";
+  var list = (v) => Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : [];
+  function whole(v, [min, max]) {
+    return typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : void 0;
+  }
+  function readSection(s) {
+    const measures = list(s.measures).map((m) => ({
+      id: newId(),
+      chords: list(m.chords).filter((c) => text(c.symbol).trim()).map((c) => {
+        const symbol = text(c.symbol).trim();
+        const notes2 = (Array.isArray(c.notes) ? c.notes : []).filter((n) => typeof n === "string" && noteNameToMidi(n) !== null);
+        return { id: newId(), symbol, valid: isKnownChord(symbol), ...notes2.length ? { notes: notes2 } : {} };
+      })
+    }));
+    return {
+      id: newId(),
+      name: text(s.name),
+      color: COLORS.includes(s.color) ? s.color : "custom",
+      measures: measures.length ? measures : [{ id: newId(), chords: [] }],
+      collapsed: s.collapsed === true,
+      repeatCount: whole(s.repeatCount, [1, 16]) ?? 1
+    };
+  }
+  function readSongsFile(body) {
+    let f;
+    try {
+      f = JSON.parse(body);
+    } catch {
+      return null;
+    }
+    if (f?.app !== "modus" || f?.kind !== "songs" || !Array.isArray(f.songs)) return null;
+    const songs = list(f.songs).filter((s) => Array.isArray(s.sections)).map((s) => {
+      const tempo = whole(s.tempo, TEMPO_RANGE), beatsPerBar = whole(s.beatsPerBar, BEATS_RANGE);
+      return {
+        schemaVersion: 2,
+        id: newId(),
+        title: text(s.title),
+        key: normalizeKey(text(s.key)),
+        updatedAt: Date.now(),
+        sections: list(s.sections).map(readSection),
+        ...tempo !== void 0 ? { tempo } : {},
+        ...beatsPerBar !== void 0 ? { beatsPerBar } : {}
+      };
+    });
+    return songs.length ? songs : null;
+  }
+  function songContent(song) {
+    return JSON.stringify([song.title, song.key, song.tempo ?? null, song.beatsPerBar ?? null, song.sections.map((s) => [s.name, s.color, s.repeatCount, s.measures.map((m) => m.chords.filter((c) => c.symbol).map((c) => [c.symbol, c.notes ?? []]))])]);
+  }
+
   // src/song/library.ts
   var INDEX_KEY = "modus-songs";
   var songKey = (id) => `modus-song:${id}`;
   var LEGACY_SONG_KEYS = ["modus-song", "harmony-companion-song"];
   var LEGACY_KEY_KEY = "active-key";
+  var unsaved = /* @__PURE__ */ new Map();
+  var songsUnsaved = () => unsaved.size > 0;
   function readJSON(key) {
     try {
-      const raw = localStorage.getItem(key);
+      const raw = unsaved.get(key) ?? localStorage.getItem(key);
       return raw === null ? null : JSON.parse(raw);
     } catch {
       return null;
@@ -9194,7 +9358,14 @@ ${explainCadence(cadence)}` : "");
   }
   function write(key, value) {
     if (isStorageReadOnly()) return;
-    localStorage.setItem(key, JSON.stringify(value));
+    unsaved.set(key, JSON.stringify(value));
+    for (const [k, v] of unsaved) {
+      try {
+        localStorage.setItem(k, v);
+        unsaved.delete(k);
+      } catch {
+      }
+    }
   }
   var metaOf = (song) => ({ id: song.id, title: song.title, updatedAt: song.updatedAt });
   function readSong(id) {
@@ -9276,6 +9447,7 @@ ${explainCadence(cadence)}` : "");
   function deleteSong(id) {
     const deleted = readSong(id);
     const index2 = ensureIndex();
+    unsaved.delete(songKey(id));
     try {
       localStorage.removeItem(songKey(id));
     } catch {
@@ -9283,76 +9455,33 @@ ${explainCadence(cadence)}` : "");
     write(INDEX_KEY, { ...index2, songs: index2.songs.filter((m) => m.id !== id) });
     return { deleted, open: loadActiveSong() };
   }
+  function onSongsChangedElsewhere(f) {
+    let timer5 = 0;
+    window.addEventListener("storage", (e) => {
+      if (e.key !== INDEX_KEY && !e.key?.startsWith(songKey(""))) return;
+      clearTimeout(timer5);
+      timer5 = window.setTimeout(f, 100);
+    });
+  }
+  function savedSongs() {
+    return songTabs().map((m) => readSong(m.id)).filter((s) => s !== null && !isBlankSong(s));
+  }
+  function addSongs(songs) {
+    const here = new Set(savedSongs().map(songContent));
+    const added = [];
+    for (const song of songs) {
+      const content = songContent(song);
+      if (here.has(content)) continue;
+      here.add(content);
+      const own = { ...song, id: newId() };
+      saveSong(own);
+      added.push(own);
+    }
+    return added;
+  }
   function restoreSong(song) {
     saveSong(song);
     setActive(song.id);
-  }
-
-  // src/song/playback.ts
-  var DEFAULT_TEMPO = 100;
-  var DEFAULT_BEATS = 4;
-  var TEMPO_RANGE = [40, 240];
-  var BEATS_RANGE = [1, 12];
-  var songTempo = (song) => song.tempo ?? DEFAULT_TEMPO;
-  var songBeats = (song) => song.beatsPerBar ?? DEFAULT_BEATS;
-  function songSchedule(song, fromChordId = null) {
-    const beatsPerBar = songBeats(song);
-    const steps2 = [];
-    let start = 0;
-    for (const section2 of song.sections) {
-      for (let r = 0; r < Math.max(1, section2.repeatCount); r++) {
-        for (const measure of section2.measures) {
-          const chords = measure.chords;
-          if (!chords.length) {
-            steps2.push({ chordId: null, sectionId: section2.id, symbol: null, start, beats: beatsPerBar });
-            start += beatsPerBar;
-            continue;
-          }
-          const each = beatsPerBar / chords.length;
-          for (const c of chords) {
-            steps2.push({ chordId: c.id, sectionId: section2.id, symbol: c.symbol && c.valid ? c.symbol : null, notes: c.notes, start, beats: each });
-            start += each;
-          }
-        }
-      }
-    }
-    const from = fromChordId ? steps2.findIndex((s) => s.chordId === fromChordId) : -1;
-    if (from <= 0) return steps2;
-    const offset = steps2[from].start;
-    return steps2.slice(from).map((s) => ({ ...s, start: s.start - offset }));
-  }
-  var timer3 = null;
-  var onEnd = null;
-  var isSongPlaying = () => timer3 !== null;
-  function playSchedule(steps2, tempo, h) {
-    stopSong();
-    if (!steps2.length) {
-      h.end();
-      return;
-    }
-    const beatMs = 6e4 / tempo;
-    const t0 = performance.now();
-    onEnd = h.end;
-    let previous = null;
-    const run = (i) => {
-      if (i >= steps2.length) {
-        stopSong();
-        return;
-      }
-      const s = steps2[i];
-      h.step(s, previous, s.beats * beatMs / 1e3);
-      if (s.symbol) previous = s;
-      const next = i + 1 < steps2.length ? steps2[i + 1].start : s.start + s.beats;
-      timer3 = setTimeout(() => run(i + 1), Math.max(0, t0 + next * beatMs - performance.now()));
-    };
-    timer3 = setTimeout(() => run(0), 0);
-  }
-  function stopSong() {
-    if (timer3) clearTimeout(timer3);
-    timer3 = null;
-    const end = onEnd;
-    onEnd = null;
-    end?.();
   }
 
   // src/song/view.ts
@@ -9387,20 +9516,16 @@ ${explainCadence(cadence)}` : "");
     _container.insertBefore(div, _container.firstChild);
     window.setTimeout(() => div.remove(), 5e3);
   }
-  function applyWithUndo(next, message) {
+  function applyWithUndo(next, id, message) {
     const before = _song;
     _song = next;
     saveSong(_song);
     _handlers?.onSongChange(_song);
-    showUndo(message, () => {
-      _song = before;
-      saveSong(before);
-      _handlers?.onSongChange(before);
-    });
+    showUndo(message, () => commit2(restoreRemoved(_song, before, id)));
   }
   function removeChordWithUndo(chordId) {
     const chord = _song.sections.flatMap((s) => s.measures.flatMap((m) => m.chords)).find((c) => c.id === chordId);
-    if (chord) applyWithUndo(removeChord(_song, chordId), t("chord.removed", { chord: chord.symbol ? chordLabel(chord.symbol) : t("chord.generic") }));
+    if (chord) applyWithUndo(removeChord(_song, chordId), chordId, t("chord.removed", { chord: chord.symbol ? chordLabel(chord.symbol) : t("chord.generic") }));
   }
   function mountSong(container2, song, handlers) {
     if (song.id !== _song.id && isSongPlaying()) stopSong();
@@ -9468,10 +9593,10 @@ ${explainCadence(cadence)}` : "");
     { label: "section.outro", name: "section.outro", color: "outro" }
   ];
   var FUNCTION_BORDER = { T: "var(--fn-t)", S: "var(--fn-s)", D: "var(--fn-d)" };
-  function el(tag, cls, text) {
+  function el(tag, cls, text2) {
     const e = document.createElement(tag);
     e.className = cls;
-    if (text !== void 0) e.textContent = text;
+    if (text2 !== void 0) e.textContent = text2;
     return e;
   }
   function commit2(song) {
@@ -9479,8 +9604,22 @@ ${explainCadence(cadence)}` : "");
     saveSong(_song);
     _handlers?.onSongChange(_song);
   }
+  var _unsavedSaid = false;
+  function saveSongsFile(songs, title) {
+    download(new Blob([songsFile(songs)], { type: "application/json" }), songsFileName(title));
+  }
   function buildSongDOM(song, h) {
     const root2 = el("div", "song-root");
+    const unsaved2 = songsUnsaved() && !isBlankSong(song);
+    if (unsaved2) {
+      const warning = el("div", "song-notice warn song-unsaved");
+      const save2 = el("button", "song-btn", t("song.saveAll"));
+      save2.addEventListener("click", () => saveSongsFile(savedSongs()));
+      warning.append(el("span", "", t("song.unsaved")), save2);
+      root2.appendChild(warning);
+      if (!_unsavedSaid) announce(t("song.unsaved"));
+    }
+    _unsavedSaid = unsaved2;
     const header = el("div", "song-header");
     const titleInput = el("input", "song-title-input");
     titleInput.value = song.title;
@@ -9549,16 +9688,24 @@ ${explainCadence(cadence)}` : "");
     <div class="view-menu-title">${escapeHtml(t("song.transposeBy"))}</div>
     <div class="menu-chips">${Array.from({ length: 11 }, (_, i) => `<button class="menu-chip" data-transpose="${i + 1}" title="${escapeHtml(t("song.transpose.title"))}">${escapeHtml(t("song.transpose.step", { n: i + 1 }))}</button>`).join("")}</div>
     <button class="choice-row" data-act="export" title="${escapeHtml(t("song.export.title"))}">${escapeHtml(t("song.export"))}</button>
+    <button class="choice-row" data-act="save" title="${escapeHtml(t("song.saveFile.title"))}">${escapeHtml(t("song.saveFile"))}</button>
+    ${h.songs.length > 1 ? `<button class="choice-row" data-act="save-all">${escapeHtml(t("song.saveAll"))}</button>` : ""}
+    <button class="choice-row" data-act="open" title="${escapeHtml(t("song.openFile.title"))}">${escapeHtml(t("song.openFile"))}</button>
     <button class="choice-row song-danger" data-act="delete" title="${escapeHtml(t("song.delete.title"))}">${escapeHtml(t("song.delete"))}</button>`;
     moreMenu.addEventListener("click", (e) => {
       const b = e.target.closest("button");
       if (!b) return;
       closePopover();
       const n = Number(b.dataset.transpose);
-      if (n) commit2(transposeSong(_song, n, h.activeKey ? transposeKey(h.activeKey, n) : void 0));
-      else if (b.dataset.act === "new") {
+      if (n) {
+        dismiss();
+        commit2(transposeSong(_song, n, h.activeKey ? transposeKey(h.activeKey, n) : void 0));
+      } else if (b.dataset.act === "new") {
         if (!isBlankSong(_song)) h.onNewSong();
       } else if (b.dataset.act === "delete") h.onDeleteSong();
+      else if (b.dataset.act === "save") saveSongsFile([_song], _song.title);
+      else if (b.dataset.act === "save-all") saveSongsFile(savedSongs());
+      else if (b.dataset.act === "open") openFile2.click();
       else if (b.dataset.act === "export") {
         const printWin = window.open("", "_blank");
         if (!printWin) {
@@ -9570,7 +9717,18 @@ ${explainCadence(cadence)}` : "");
         printWin.print();
       }
     });
-    moreAnchor.append(moreBtn, moreMenu);
+    const openFile2 = el("input", "song-file");
+    openFile2.type = "file";
+    openFile2.accept = "application/json,.json";
+    openFile2.hidden = true;
+    openFile2.addEventListener("change", async () => {
+      const file = openFile2.files?.[0];
+      if (!file) return;
+      const problem = _handlers?.onImportSongs(await file.text().catch(() => ""));
+      if (problem) showNotice(t(problem === "bad" ? "song.openFile.bad" : "song.openFile.same"), problem === "bad" ? "warn" : "info");
+      openFile2.value = "";
+    });
+    moreAnchor.append(moreBtn, moreMenu, openFile2);
     wirePopover(moreMenu, [moreBtn]);
     const playBtn = el("button", "song-btn song-play", "\u25B6");
     playBtn.disabled = !song.sections.some((s) => s.measures.length);
@@ -9604,9 +9762,9 @@ ${explainCadence(cadence)}` : "");
     pasteTA.rows = 2;
     const pasteSubmit = el("button", "song-btn song-btn-main", t("song.paste.add"));
     pasteSubmit.addEventListener("click", () => {
-      const text = pasteTA.value.trim();
-      if (!text) return;
-      const measures = parseProgressionMeasures(text).map((m) => m.map(readTypedChord));
+      const text2 = pasteTA.value.trim();
+      if (!text2) return;
+      const measures = parseProgressionMeasures(text2).map((m) => m.map(readTypedChord));
       if (!measures.length) return;
       if (!_song.sections.length) _song = addSection(_song, t("section.default"), "verse");
       const section2 = _song.sections[_song.sections.length - 1];
@@ -9769,7 +9927,7 @@ ${explainCadence(cadence)}` : "");
     });
     const dupBtn = makeSmallBtn("\u29C9", () => commit2(duplicateSection(_song, section2.id)));
     dupBtn.title = t("section.duplicate.title");
-    const delBtn = makeSmallBtn("\xD7", () => applyWithUndo(removeSection(_song, section2.id), t("section.deleted", { name: section2.name })));
+    const delBtn = makeSmallBtn("\xD7", () => applyWithUndo(removeSection(_song, section2.id), section2.id, t("section.deleted", { name: section2.name })));
     delBtn.title = t("section.delete.title");
     delBtn.classList.add("song-danger");
     tools.append(swatch, repeatControl(section2), dupBtn, delBtn);
@@ -9936,7 +10094,7 @@ ${explainCadence(cadence)}` : "");
     wrap.appendChild(chordsRow);
     const sectionObj = _song.sections.find((s) => s.id === section2.id);
     if (sectionObj && sectionObj.measures.length > 1) {
-      const delMBtn = makeSmallBtn("\xD7", () => applyWithUndo(removeMeasure(_song, section2.id, measure.id), t("measure.deleted", { n: measureNum })));
+      const delMBtn = makeSmallBtn("\xD7", () => applyWithUndo(removeMeasure(_song, section2.id, measure.id), measure.id, t("measure.deleted", { n: measureNum })));
       delMBtn.title = t("measure.delete.title");
       delMBtn.classList.add("measure-del", "song-danger");
       wrap.appendChild(delMBtn);
@@ -9961,32 +10119,24 @@ ${explainCadence(cadence)}` : "");
       const input = document.createElement("input");
       input.className = "chord-input";
       input.placeholder = "Am7";
-      const prevValue = chord.symbol;
-      const confirmInput = () => {
-        const val = readTypedChord(input.value);
-        if (val) {
-          _song = updateChord(_song, chord.id, val);
-        } else {
-          _song = removeChord(_song, chord.id);
-        }
+      let done = false;
+      const settle = (next) => {
+        if (done) return;
+        done = true;
+        _song = next;
         saveSong(_song);
         h.onSongChange(_song);
+      };
+      const confirmInput = () => {
+        const val = readTypedChord(input.value);
+        settle(val ? updateChord(_song, chord.id, val) : removeChord(_song, chord.id));
       };
       input.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
           e.preventDefault();
           confirmInput();
         }
-        if (e.key === "Escape") {
-          if (!prevValue) _song = removeChord(_song, chord.id);
-          saveSong(_song);
-          h.onSongChange(_song);
-        }
-        if (e.key === "Backspace" && input.value === "") {
-          _song = removeChord(_song, chord.id);
-          saveSong(_song);
-          h.onSongChange(_song);
-        }
+        if (e.key === "Escape" || e.key === "Backspace" && input.value === "") settle(removeChord(_song, chord.id));
       });
       input.addEventListener("blur", confirmInput);
       wrap.appendChild(input);
@@ -10012,7 +10162,10 @@ ${explainCadence(cadence)}` : "");
       const input = document.createElement("input");
       input.className = "chord-input";
       input.value = chord.symbol;
+      let done = false;
       const commit3 = () => {
+        if (done) return;
+        done = true;
         const symbol = readTypedChord(input.value) || prevVal;
         _song = updateChord(_song, chord.id, symbol, symbol === prevVal ? notesState : void 0);
         saveSong(_song);
@@ -10020,7 +10173,10 @@ ${explainCadence(cadence)}` : "");
       };
       input.addEventListener("keydown", (e) => {
         if (e.key === "Enter") commit3();
-        if (e.key === "Escape") h.onSongChange(_song);
+        if (e.key === "Escape") {
+          done = true;
+          h.onSongChange(_song);
+        }
       });
       input.addEventListener("blur", commit3);
       editWrap.appendChild(input);
@@ -10618,7 +10774,7 @@ ${explainCadence(c.cadence)}` : ""}`;
       const modes = [...new Set(s.borrowings.map((b) => b.mode))];
       return modes.map((mode4) => `<span class="next-alts">${escapeHtml(t("next.or"))} ${s.borrowings.filter((b) => b.mode === mode4).map((b) => button(b.symbol, b.function, { alt: true })).join(" ")} ${escapeHtml(t("keyPanel.from", { mode: scaleLabel(mode4) }))}</span>`).join("");
     };
-    const list = items.length ? `<ul class="next-list">${items.map((s) => `
+    const list2 = items.length ? `<ul class="next-list">${items.map((s) => `
     <li class="next-row">
       ${button(s.symbol, s.function)}
       <span class="key-roman">${escapeHtml(s.roman ?? "\u2014")}</span>
@@ -10641,7 +10797,7 @@ ${explainCadence(c.cadence)}` : ""}`;
         <span class="next-why">${s.type ? `<span class="next-reason"${about ? ` title="${escapeHtml(about)}"` : ""}>${escapeHtml(substitutionTypeLabel(s.type))}</span>` : ""}</span>
       </li>`;
     }).join("")}</ul>` : "";
-    container2.innerHTML = list + subs;
+    container2.innerHTML = list2 + subs;
     container2.querySelectorAll(".key-chord").forEach((btn) => btn.addEventListener("click", () => onPick(btn.dataset.chord, !!btn.dataset.instead)));
   }
 
@@ -10664,10 +10820,10 @@ ${explainCadence(c.cadence)}` : ""}`;
   };
   function earAnswers(mode4) {
     const chosen = mode4 === "chord" ? getPref("ear-chords") : mode4 === "cadence" ? getPref("ear-cadences") : null;
-    const list = chosen ? EAR_ANSWERS[mode4].filter((a) => chosen.includes(a)) : EAR_ANSWERS[mode4];
-    return list.length ? list : EAR_ANSWERS[mode4];
+    const list2 = chosen ? EAR_ANSWERS[mode4].filter((a) => chosen.includes(a)) : EAR_ANSWERS[mode4];
+    return list2.length ? list2 : EAR_ANSWERS[mode4];
   }
-  var pick = (list, rng) => list[Math.floor(rng() * list.length) % list.length];
+  var pick = (list2, rng) => list2[Math.floor(rng() * list2.length) % list2.length];
   var toMidi = (names) => names.map(noteNameToMidi).filter((m) => m !== null);
   function voiceNear(names, rootPc) {
     let midis = toMidi(names);
@@ -11318,6 +11474,7 @@ ${explainCadence(c.cadence)}` : ""}`;
     wireMidiOut();
     setHistoryChangeCallback(onHistoryChange);
     restoreCarriedHistory();
+    onSongsChangedElsewhere(followOtherTab);
     setAudioMissedCallback(() => {
       const el2 = document.getElementById("audio-progress");
       if (!el2) return;
@@ -11405,8 +11562,39 @@ ${explainCadence(c.cadence)}` : ""}`;
           restoreSong(deleted);
           showSong(deleted);
         });
+      },
+      onImportSongs: (body) => {
+        const songs = readSongsFile(body);
+        if (!songs) return "bad";
+        const added = addSongs(songs);
+        if (!added.length) return "same";
+        const before = state.song;
+        if (isBlankSong(before)) deleteSong(before.id);
+        showSong(openSong(added[0].id) ?? added[0]);
+        showUndo(t("song.imported", { n: added.length }), () => {
+          for (const s of added) deleteSong(s.id);
+          showSong(openSong(before.id) ?? loadActiveSong());
+        });
+        return null;
       }
     };
+  }
+  function followOtherTab() {
+    const stored = readSong(state.song.id);
+    if (!stored) {
+      showSong(loadActiveSong());
+      return;
+    }
+    const key = normalizeKey(stored.key);
+    state.song = stored;
+    const has = (id) => songChords(stored).some((c) => c.id === id);
+    if (!has(state.activeCursorId)) state.activeCursorId = null;
+    if (state.captureTargetId && !has(state.captureTargetId)) {
+      cancelCapture();
+      state.captureTargetId = null;
+    }
+    if (key !== state.activeKey) applyKey(key);
+    else renderZone3();
   }
   function showSong(song) {
     dismiss();
@@ -11911,13 +12099,13 @@ ${explainCadence(c.cadence)}` : ""}`;
       save("window-panels", windowPanels);
       showPanels();
     }));
-    const list = $2("window-list");
+    const list2 = $2("window-list");
     const fillWindows = () => {
-      list.innerHTML = layoutChoices().map((c) => `<button class="choice-row" data-window="${escapeHtml(c.id)}">${escapeHtml(c.label)}</button>`).join("");
+      list2.innerHTML = layoutChoices().map((c) => `<button class="choice-row" data-window="${escapeHtml(c.id)}">${escapeHtml(c.label)}</button>`).join("");
     };
     fillWindows();
     $2("btn-views").addEventListener("click", fillWindows);
-    list.addEventListener("click", (e) => {
+    list2.addEventListener("click", (e) => {
       const id = e.target.closest("[data-window]")?.dataset.window;
       if (!id) return;
       window.open(layoutWindowUrl(id, viewBackground, windowPanels), `modus-window-${id}`, "popup,width=1280,height=720")?.focus();
@@ -12510,8 +12698,8 @@ ${explainCadence(c.cadence)}` : ""}`;
     wireCommandSearch({
       input,
       list: $2("cmd-results"),
-      chordOf: (text) => {
-        const symbol = readTypedChord(text);
+      chordOf: (text2) => {
+        const symbol = readTypedChord(text2);
         return symbol && isKnownChord(symbol) ? chordLabel(symbol) : null;
       },
       submitChord: () => submitTypedChord(input),
@@ -12540,9 +12728,9 @@ ${explainCadence(c.cadence)}` : ""}`;
     $2("key-btn-name").textContent = shown ? keyLabel(shown) : t("key.none");
     $2("key-btn-auto").textContent = state.activeKey ? "" : t("key.autoShort").toLowerCase();
   }
-  function setMidiStatus(text, color2, title) {
+  function setMidiStatus(text2, color2, title) {
     const el2 = $2("midi-status");
-    el2.textContent = text;
+    el2.textContent = text2;
     el2.title = title;
     el2.style.setProperty("--dot", color2);
   }
@@ -12561,11 +12749,11 @@ ${explainCadence(c.cadence)}` : ""}`;
     new MutationObserver(dot).observe(status2, { childList: true, characterData: true, subtree: true });
     dot();
   }
-  function mirrorChoices(sel, list) {
-    const draw2 = () => renderChoices(sel, list, "");
+  function mirrorChoices(sel, list2) {
+    const draw2 = () => renderChoices(sel, list2, "");
     new MutationObserver(draw2).observe(sel, { childList: true, subtree: true });
     sel.addEventListener("change", draw2);
-    list.addEventListener("click", (e) => {
+    list2.addEventListener("click", (e) => {
       const b = e.target.closest("[data-value]");
       if (!b || b.hasAttribute("disabled")) return;
       sel.value = b.dataset.value;
@@ -12573,11 +12761,11 @@ ${explainCadence(c.cadence)}` : ""}`;
     });
     draw2();
   }
-  function renderChoices(sel, list, filter) {
+  function renderChoices(sel, list2, filter) {
     const q = filter.trim().normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-    const match = (text) => !q || text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().includes(q);
+    const match = (text2) => !q || text2.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().includes(q);
     const option = (o) => `<button class="choice-row" data-value="${escapeHtml(o.value)}" aria-pressed="${o.value === sel.value}"${o.disabled || !o.value && !sel.options.length ? " disabled" : ""}>${escapeHtml(o.text)}</button>`;
-    list.innerHTML = [...sel.children].map((child) => {
+    list2.innerHTML = [...sel.children].map((child) => {
       if (child instanceof HTMLOptGroupElement) {
         const opts = [...child.children].filter((o) => o instanceof HTMLOptionElement && match(o.text));
         return opts.length ? `<div class="choice-group">${escapeHtml(child.label)}</div>${opts.map(option).join("")}` : "";

@@ -1,5 +1,5 @@
 import type { MidiMode } from '../types'
-import { loadNumber, save } from '../ui/storage'
+import { loadChoice, loadNumber, save } from '../ui/storage'
 import { getPref } from '../settings/prefs'
 
 export function isNoteOff(status: number, velocity: number): boolean {
@@ -10,7 +10,8 @@ export function isNoteOff(status: number, velocity: number): boolean {
 
 let midiAccess: MIDIAccess | null = null
 let selectedDeviceId: string | null = null
-let mode: MidiMode = 'normal'
+let selectedName: string | null = null   // ids may be positional: the name tells one device from another
+let mode: MidiMode = loadChoice('midi-mode', ['normal', 'hold', 'arpeggio'] as const, 'normal')
 let activeNotes = new Set<number>()
 const velocities = new Map<number, number>()   // last velocity each note was struck with, any input
 let physicallyHeldNotes = new Set<number>()  // tracks keys currently depressed in hold mode
@@ -50,8 +51,6 @@ export async function initMidi(): Promise<{ ok: boolean; denied: boolean; unsupp
   }
   try {
     useAccess(await navigator.requestMIDIAccess())
-    const savedMode = localStorage.getItem('midi-mode') as MidiMode | null
-    if (savedMode && ['normal', 'hold', 'arpeggio'].includes(savedMode)) mode = savedMode
     resolveDevice()
     startRescan()
     return { ok: true, denied: false, unsupported: false }
@@ -135,7 +134,10 @@ export function resolveDevice(): string | null {
 }
 
 function attachToDevice(id: string) {
+  const name = getDevices().find(d => d.id === id)?.name ?? null
+  if (id !== selectedDeviceId || name !== selectedName) releaseController()
   selectedDeviceId = id
+  selectedName = name
   if (!midiAccess) return
   for (const input of midiAccess.inputs.values()) {
     input.onmidimessage = input.id === id ? handleMidiMessage : null
@@ -172,6 +174,7 @@ async function rescan() {
 }
 
 function refreshDeviceList() {
+  if (!getDevices().some(d => d.id === selectedDeviceId && d.name === selectedName)) releaseController()
   window.dispatchEvent(new CustomEvent('midi-devices-changed'))
   if (selectedDeviceId && !getDevices().find(d => d.id === selectedDeviceId)) {
     window.dispatchEvent(new CustomEvent('midi-device-disconnected'))
@@ -185,6 +188,17 @@ function refreshDeviceList() {
 let inputChannel = loadNumber('midi-in-channel', 0, 0, 16)
 const controllerHeld = new Map<number, number>()   // note → channel it came in on
 let controllerPedal = false
+
+/**
+ * Lets go of what the controller holds, keys and pedal: unplugged or changed for another, it
+ * will never send their release.
+ */
+function releaseController() {
+  const held = [...controllerHeld.keys()]
+  controllerHeld.clear()
+  for (const note of held) keyUp(note, 'controller')
+  if (controllerPedal) { controllerPedal = false; sound.sustain(false, 'controller') }
+}
 
 export function getInputChannel(): number { return inputChannel }
 
@@ -274,8 +288,9 @@ export function pointerUp(note: number) {
   sound.noteOff(note, 'virtual')
 }
 
-/** Esc: drops the notes a mode is keeping (Hold chord, pending arpeggio). */
+/** Esc: drops the notes a mode is keeping (Hold chord, pending arpeggio), and any the controller never let go. */
 export function releaseKeptNotes() {
+  releaseController()
   if (mode === 'normal') return
   const had = activeNotes.size > 0 || arpeggioNotes.length > 0
   activeNotes.clear()
@@ -330,7 +345,7 @@ export function setMode(m: MidiMode) {
   physicallyHeldNotes.clear()
   arpeggioNotes = []
   if (arpeggioTimer) { clearTimeout(arpeggioTimer); arpeggioTimer = null }
-  localStorage.setItem('midi-mode', m)
+  save('midi-mode', m)
   // The notes were dropped: the detector must not keep showing the old chord.
   // A chord picked from history or song (no MIDI notes) stays.
   if (hadNotes) onNoteChange([])

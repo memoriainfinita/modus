@@ -126,9 +126,10 @@ A scratchpad and structure builder.
 - Click a chord to select and play it
 - MIDI fill: arm any chord slot (⊙) and play — each chord fills a slot and the next slot is armed, across measures and sections, until the song ends or Esc
 - Transpose entire song in semitone steps (stored voicings move with it)
-- Write a section as text: `|` marks bar lines (`Dm7 G7 | Cmaj7`); without bars, one chord per measure. Paste a progression the same way
+- Write a section as text: `|` marks bar lines (`Dm7 G7 | Cmaj7`, and `Am | | C` leaves a bar empty); without bars, one chord per measure. Paste a progression the same way
 - Deleting a chord, measure, section or song happens at once and can be undone
 - Export as printable chord chart
+- Save a song, or all of them, to a file, and open it in another browser: its songs are added, none is written over
 
 ---
 
@@ -151,8 +152,8 @@ Modus's own spec is in [`docs/spec.md`](docs/spec.md) and its contract with UMT 
 | Layer | Technology |
 |---|---|
 | App | TypeScript → esbuild → `dist/app.js` |
-| Theory | [UMT](https://github.com/memoriainfinita/UMT) v0.12.0, served with the app (`vendor/`) |
-| Diagrams | [notae](https://github.com/memoriainfinita/notae), pinned commit, served with the app |
+| Theory | [UMT](https://github.com/memoriainfinita/UMT) v0.13.0, served with the app (`vendor/`) |
+| Diagrams | [notae](https://github.com/memoriainfinita/notae) v0.3.0, served with the app |
 | Staff | abcjs 6.7.1, served with the app |
 | Chords from audio | Spotify's Basic Pitch 1.0.1 (TensorFlow.js) in a Web Worker, model served with the app; pitch by YIN |
 | MIDI | Web MIDI API (Chrome, Edge, Firefox — Firefox asks for MIDI permission per site) |
@@ -250,6 +251,7 @@ src/
   song/
     model.ts              song structure: pure operations, transpose
     library.ts            saved songs: one localStorage key per song, index, migration
+    file.ts               songs to a file and back, checked as they come in
     view.ts               song structure rendering and interaction
     playback.ts           playing the whole song: its steps in time, and the timer
   view/

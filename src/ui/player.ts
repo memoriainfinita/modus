@@ -275,5 +275,3 @@ export function renderPlayer(container: HTMLElement) {
 
 let observed: HTMLElement | null = null
 
-/** For tests: the element that plays. */
-export function playerAudio(): HTMLAudioElement | null { return audio }

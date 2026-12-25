@@ -1,35 +1,11 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest'
 import {
-  chordFamily, functionColor, neutralColor,
+  functionColor, neutralColor,
   normalizeChordName, isKnownChord, tryParseChord, chordNoteNames, chordRoot,
 } from '../src/theory/chord'
 
 // Runs against the real UMT bundle (tests/setup-umt.ts).
-
-describe('chordFamily', () => {
-  it.each([
-    ['C', 'major'], ['Cmaj7', 'major'], ['C6', 'major'], ['C/E', 'major'],
-    ['Cm', 'minor'], ['Cm7', 'minor'], ['Cm(maj7)', 'minor'],
-    ['C7', 'dominant'], ['C9', 'dominant'], ['C7#9', 'dominant'],
-    ['Bdim', 'diminished'], ['Bdim7', 'diminished'],
-    ['Bm7b5', 'half-diminished'],
-    ['Caug', 'augmented'],
-    ['Csus4', 'sus'], ['Csus2', 'sus'], ['C7sus4', 'sus'],
-  ])('%s → %s', (symbol, family) => {
-    expect(chordFamily(symbol)).toBe(family)
-  })
-
-  it('returns null for a power chord (no third, no sus tone)', () => {
-    expect(chordFamily('C5')).toBeNull()
-  })
-
-  it('returns null for symbols UMT rejects', () => {
-    expect(chordFamily('?')).toBeNull()
-    expect(chordFamily('Unknown Chord')).toBeNull()
-    expect(chordFamily('')).toBeNull()
-  })
-})
 
 describe('functionColor', () => {
   it('colours by function, the one colour code of the page', () => {

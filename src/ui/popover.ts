@@ -39,6 +39,8 @@ function openPopover(pop: Pop, trigger: HTMLElement) {
   trigger.setAttribute('aria-expanded', 'true')
   current = { pop, trigger }
   pop.onOpen?.()
+  // A panel cuts what goes past its edge: it scrolls to show its menu whole
+  if (!sheet && anchor.closest('.module-body')) pop.menu.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
 export function closePopover() {

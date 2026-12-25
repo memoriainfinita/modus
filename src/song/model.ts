@@ -1,6 +1,6 @@
 import type { Song, Section, Measure, SongChord, SectionColor } from '../types'
-import { PITCH_NAMES_FLAT, noteNameToMidi } from '../theory/notes'
-import { isKnownChord } from '../theory/chord'
+import { PITCH_NAMES_FLAT, noteNameToMidi, pitchClassOf } from '../theory/notes'
+import { chordRoot, isKnownChord } from '../theory/chord'
 import { romanInKey } from '../detector/analyzer'
 import { keyPrefersSharps } from '../theory/keys'
 import { t } from '../i18n/i18n'
@@ -203,23 +203,33 @@ export function reorderSections(song: Song, draggedId: string, targetId: string,
   return { ...song, sections }
 }
 
-export function reorderChordInMeasure(song: Song, draggedId: string, targetId: string, before: boolean): Song {
+/** `list` with the item `id` of `before` back in its place: after the nearest one it followed, or first. */
+function putBack<T extends { id: string }>(list: T[], before: T[], id: string): T[] {
+  const i = before.findIndex(x => x.id === id)
+  if (i === -1 || list.some(x => x.id === id)) return list
+  let at = 0
+  for (let j = i - 1; j >= 0 && !at; j--) at = list.findIndex(x => x.id === before[j].id) + 1
+  return [...list.slice(0, at), before[i], ...list.slice(at)]
+}
+
+/**
+ * Undo of a removal: the section, bar or chord `id` of `before` goes back into the song as it
+ * is now, so what was edited since stays. A chord whose bar is gone goes to its section's last.
+ */
+export function restoreRemoved(now: Song, before: Song, id: string): Song {
+  if (before.sections.some(s => s.id === id)) return { ...now, sections: putBack(now.sections, before.sections, id) }
+  const was = before.sections.find(s => s.measures.some(m => m.id === id || m.chords.some(c => c.id === id)))
+  if (!was) return now
+  const bar = was.measures.find(m => m.chords.some(c => c.id === id))
   return {
-    ...song,
-    sections: song.sections.map(s => ({
-      ...s,
-      measures: s.measures.map(m => {
-        const fromIdx = m.chords.findIndex(c => c.id === draggedId)
-        if (fromIdx === -1) return m
-        const targetIdx = m.chords.findIndex(c => c.id === targetId)
-        if (targetIdx === -1) return m
-        const chords = [...m.chords]
-        const [moved] = chords.splice(fromIdx, 1)
-        const insertAt = chords.findIndex(c => c.id === targetId)
-        chords.splice(before ? insertAt : insertAt + 1, 0, moved)
-        return { ...m, chords }
-      })
-    }))
+    ...now,
+    sections: now.sections.map(s => {
+      if (s.id !== was.id) return s
+      if (!bar) return { ...s, measures: putBack(s.measures, was.measures, id) }
+      if (s.measures.some(m => m.id === bar.id)) return { ...s, measures: s.measures.map(m => m.id === bar.id ? { ...m, chords: putBack(m.chords, bar.chords, id) } : m) }
+      const last = s.measures.length - 1, chord = bar.chords.find(c => c.id === id)!
+      return { ...s, measures: s.measures.map((m, i) => i === last ? { ...m, chords: [...m.chords, chord] } : m) }
+    }),
   }
 }
 
@@ -239,12 +249,17 @@ export function parseProgressionText(text: string): string[] {
 }
 
 /**
- * Splits a pasted progression into measures: `|` marks bar lines, as in a chord chart
- * ("Am G | C F" → two measures). Without bars, each chord gets its own measure.
+ * Splits a progression written as text into measures: `|` marks bar lines, as in a chord chart
+ * ("Am G | C F" → two measures). Without bars, each chord gets its own measure. Nothing
+ * between two bar lines is an empty measure ("Am | | C" → three). Not so the bar line that
+ * opens or closes the chart, a double one (||), nor one that ends a line where the next begins.
  */
 export function parseProgressionMeasures(text: string): string[][] {
   if (!text.includes('|')) return parseProgressionText(text).map(sym => [sym])
-  return text.split('|').map(parseProgressionText).filter(m => m.length > 0)
+  const bars = text.replace(/\|[^\S\n]*\n\s*\|/g, '|').split(/\|+/).map(parseProgressionText)
+  if (!bars[0].length) bars.shift()
+  if (bars.length && !bars[bars.length - 1].length) bars.pop()
+  return bars
 }
 
 /** Appends measures of chords to a section. An empty last measure is filled first. */
@@ -290,9 +305,15 @@ export function replaceSectionProgression(song: Song, sectionId: string, measure
   }
 }
 
-/** A section as text, the way it is typed back: chords by spaces, measures by " | ". */
+/**
+ * A section as text, the way it is typed back: chords by spaces, measures by " | ". With an
+ * empty measure at either end the text is framed in bar lines, or it would be lost.
+ */
 export function sectionAsText(section: Section, label: (symbol: string) => string = s => s): string {
-  return section.measures.map(m => m.chords.filter(c => c.symbol).map(c => label(c.symbol)).join(' ')).filter(Boolean).join(' | ')
+  const bars = section.measures.map(m => m.chords.filter(c => c.symbol).map(c => label(c.symbol)).join(' '))
+  if (bars.length < 2) return bars.join('')
+  const text = bars.join(' | ').replace(/ {2,}/g, ' ')
+  return bars[0] && bars[bars.length - 1] ? text : `| ${text.trim()} |`
 }
 
 export function computeDegree(chordSymbol: string, activeKey: string | null): string {
@@ -308,21 +329,12 @@ export const isValidChordSymbol = isKnownChord
 
 const SEMITONE_NAMES_SHARP = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']
 
-function transposeRoot(root: string, semitones: number, preferSharps: boolean): string {
-  const names = preferSharps ? SEMITONE_NAMES_SHARP : PITCH_NAMES_FLAT
-  const all = [...SEMITONE_NAMES_SHARP, ...PITCH_NAMES_FLAT]
-  const idx = all.indexOf(root)
-  if (idx === -1) return root
-  return names[((idx % 12 + semitones) % 12 + 12) % 12]
-}
-
 export function transposeSong(song: Song, semitones: number, targetKey?: string): Song {
-  const preferSharps = keyPrefersSharps(targetKey)
-  const names = preferSharps ? SEMITONE_NAMES_SHARP : PITCH_NAMES_FLAT
+  const names = keyPrefersSharps(targetKey) ? SEMITONE_NAMES_SHARP : PITCH_NAMES_FLAT
   const transposePart = (part: string): string => {
-    const m = part.match(/^([A-G][b#]?)/)
-    if (!m) return part
-    return transposeRoot(m[1], semitones, preferSharps) + part.slice(m[1].length)
+    const root = chordRoot(part)
+    if (!root) return part
+    return names[(((pitchClassOf(root) + semitones) % 12) + 12) % 12] + part.slice(root.length)
   }
   const transposeSymbol = (symbol: string): string =>
     symbol.split('/').map(transposePart).join('/')

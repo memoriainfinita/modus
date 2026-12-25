@@ -10,7 +10,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 // UMT comes from the devDependency (same tag as package.json); the rest from their sources
 export const PINS = {
-  umt: 'v0.12.0',
+  umt: 'v0.13.0',
   notae: 'v0.3.0',
   abcjs: '6.7.1',
   soundfontPlayer: '0.12.0',
