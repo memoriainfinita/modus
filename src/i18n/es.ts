@@ -219,6 +219,10 @@ export const es: Record<StringKey, string> = {
   'staff.names.degrees': 'Grados',
   'staff.prev.title': 'Escribir el acorde anterior junto a este, para ver moverse cada voz',
   'piano.prev.title': 'Marcar las teclas del acorde anterior, para ver moverse cada voz',
+  'menu.pianoKeys': 'Teclas tocadas',
+  'piano.keys.title': 'Cómo se ven las teclas que suenan: la tecla entera en su color, o un punto sobre ella',
+  'piano.keys.key': 'Iluminada',
+  'piano.keys.dot': 'Punto',
   'menu.scale': 'Escala',
   'piano.scale.title': 'Marcar en el teclado la escala de la tonalidad, su tónica más fuerte, bajo las teclas tocadas',
 

@@ -18,6 +18,7 @@ import { ICONS, LOGO } from './icons'
 import { wirePopover } from './popover'
 import { prefMenuHtml } from './pref-menu'
 import { STAFF_CLEFS, STAFF_NAMES } from '../diagrams/staff'
+import { PIANO_KEYS } from '../diagrams/piano'
 import { ISO_LAYOUTS, ISO_SIZES, ISO_ORIENTATIONS, ISO_COLORS, ISO_LABELS, ISO_OCTAVES } from '../diagrams/iso'
 import type { Command } from './commands'
 import { instrumentLabel } from '../i18n/instruments'
@@ -352,7 +353,11 @@ function ownMenuBody(id: ModuleId, fieldsVisible: Record<AnalysisFieldKey, boole
       <div class="menu-chips" role="group" aria-label="${t('menu.staffNames')}" title="${t('staff.names.title')}">${STAFF_NAMES.map(n =>
         `<button type="button" class="menu-chip" data-staff-names="${n}" data-label="${escapeHtml(`${t('menu.staffNames')}: ${t(`staff.names.${n}`)}`)}" aria-pressed="false">${t(`staff.names.${n}`)}</button>`).join('')}</div>
       ${item('btn-staff-prev', t('menu.prev'), t('staff.prev.title'))}`
-    case 'piano': return item('btn-piano-prev', t('menu.prev'), t('piano.prev.title')) + item('btn-piano-scale', t('menu.scale'), t('piano.scale.title'))
+    case 'piano': return `
+      ${heading(t('menu.pianoKeys'))}
+      <div class="menu-chips" role="group" aria-label="${t('menu.pianoKeys')}" title="${t('piano.keys.title')}">${PIANO_KEYS.map(k =>
+        `<button type="button" class="menu-chip" data-piano-keys="${k}" data-label="${escapeHtml(`${t('menu.pianoKeys')}: ${t(`piano.keys.${k}`)}`)}" aria-pressed="false">${t(`piano.keys.${k}`)}</button>`).join('')}</div>
+      ${item('btn-piano-prev', t('menu.prev'), t('piano.prev.title'))}${item('btn-piano-scale', t('menu.scale'), t('piano.scale.title'))}`
     case 'iso': return isoMenu()
     case 'analysis': return `
       ${steps('btn-analysis-minus', 'btn-analysis-plus')}

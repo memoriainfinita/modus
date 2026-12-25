@@ -69,7 +69,7 @@ declare const UMT: {
 }
 
 declare const Notae: {
-  renderPiano: (chord: { name: string; keys: string[]; colors?: string[]; root?: string; range?: { from: string; to: string } }, opts?: any) => string
+  renderPiano: (chord: { name: string; keys: string[]; colors?: string[]; highlights?: ('dot' | 'key' | 'both' | null)[]; root?: string; range?: { from: string; to: string } }, opts?: any) => string
   /** frets per string; `dotColors` / `dotLabels` parallel to them (notae 5a3ae1b). */
   renderFretboard: (chord: any, opts?: any) => string
   /** The isomorphic grid (notae 5ba68c2): cells laid out to fill an area, then drawn. */

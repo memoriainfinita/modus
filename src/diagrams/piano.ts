@@ -32,6 +32,10 @@ export function pianoRange(noteNames: string[], octaves: number): { from: string
   return { from: `C${Math.max(0, low)}`, to: `B${Math.min(8, high)}` }
 }
 
+/** How a key that sounds is shown: the whole key in its colour, or a dot on it. */
+export const PIANO_KEYS = ['key', 'dot'] as const
+export type PianoKeys = typeof PIANO_KEYS[number]
+
 /** A scale to mark on the keys: its degrees' names and pitch classes, the tonic first. */
 export type PianoScale = { names: string[]; pitchClasses: number[] }
 
@@ -51,11 +55,12 @@ function scaleKeysIn(range: { from: string; to: string }, scale: PianoScale): { 
 export const containerOctaves = (el: HTMLElement) => pianoOctaves(el.clientWidth, el.clientHeight, isNarrow())
 
 /**
- * Renders the piano, its keys lit in the colour of the chord's function (`fn`). A press on a key calls `onPress` with its MIDI number and the pointer
+ * Renders the piano, its keys lit in the colour of the chord's function (`fn`), whole or with a
+ * dot (`keysAs`); the chord before and the scale are always dots, so what sounds stands out. A press on a key calls `onPress` with its MIDI number and the pointer
  * pressing it; the caller plays it through the input path and watches for the release
  * itself, since a key the detector lights is rebuilt and never receives its own pointerup.
  */
-export function renderPiano(container: HTMLElement, noteNames: string[], fn: HarmonicFunction | null, onPress?: (midi: number, pointerId: number) => void, prevNotes: string[] | null = null, scale: PianoScale | null = null) {
+export function renderPiano(container: HTMLElement, noteNames: string[], fn: HarmonicFunction | null, onPress?: (midi: number, pointerId: number) => void, prevNotes: string[] | null = null, scale: PianoScale | null = null, keysAs: PianoKeys = 'key') {
   const color = functionColor(fn)
   // The chord before: its keys that are not held now, in the neutral colour
   const now = new Set(noteNames.map(noteNameToMidi))
@@ -69,7 +74,7 @@ export function renderPiano(container: HTMLElement, noteNames: string[], fn: Har
     ...scaleKeys.map(k => themeColor(k.midi % 12 === scale!.pitchClasses[0] ? 'piano-scale-root' : 'piano-scale'))]
 
   container.innerHTML = Notae.renderPiano({
-    name: '', keys, colors, range
+    name: '', keys, colors, range, highlights: noteNames.map(() => keysAs)
   }, {
     pianoWhiteKeyColor: themeColor('piano-white'),
     pianoWhiteKeyStrokeColor: themeColor('piano-white-stroke'),

@@ -225,6 +225,10 @@ export const en = {
   'staff.names.degrees': 'Degrees',
   'staff.prev.title': 'Write the chord before next to this one, to see each voice move',
   'piano.prev.title': 'Mark the keys of the chord before, to see each voice move',
+  'menu.pianoKeys': 'Keys played',
+  'piano.keys.title': 'How the keys that sound are shown: the whole key in its colour, or a dot on it',
+  'piano.keys.key': 'Lit',
+  'piano.keys.dot': 'Dot',
   'menu.scale': 'Scale',
   'piano.scale.title': 'Mark the key\'s scale on the keyboard, its tonic stronger, under the keys played',
 

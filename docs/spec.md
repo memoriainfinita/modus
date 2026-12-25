@@ -234,7 +234,7 @@ Its ⋯ menu: text size (12 px by default), triads / sevenths (`7`), show/hide N
 
 ### Piano and velocity
 
-**Piano:** notae, as many octaves as the panel holds at its height, centred on middle C (from two, C3–B4, to seven, C1–B7; two on a phone, see Layout), widened to every note shown; key labels in the note names chosen. Pressing a key plays it through the input path (see Input without a controller); notae tags each key with `data-note`. With Chord before the keys of the previous chord that are not held now are lit in the neutral colour.
+**Piano:** notae, as many octaves as the panel holds at its height, centred on middle C (from two, C3–B4, to seven, C1–B7; two on a phone, see Layout), widened to every note shown; key labels in the note names chosen. Pressing a key plays it through the input path (see Input without a controller); notae tags each key with `data-note`. The keys that sound are lit whole in the colour of the chord's function (default), or carry a dot of that colour (⋯ menu › Keys played). With Chord before the keys of the previous chord that are not held now carry a dot in the neutral colour, and the scale's dots are quieter: neither lights its keys, so what sounds stands out.
 
 **Isomorphic:** an isomorphic keyboard (notae `hexGrid` and `renderHexGrid`), a grid of hexagons where an interval keeps its shape in every key. It is not in any preset; it is added from the ▦ menu. The grid fills the panel at the cell size chosen, the centre note in the middle; when a note sounding falls outside, the grid is laid around the notes (the centre chosen stays). The notes sounding are lit in their function's colour and, with Chord shape, joined by a line where they are neighbours; the same notes in other octaves are drawn softer, or not marked. Pressing a cell plays it as a piano key does. Its ⋯ menu:
 - Layout: harmonic table (fifth up, thirds on the diagonals; the default), Wicki-Hayden, Gerhard, Jankó, or custom (semitones one cell right and one up-right, −12 to +12)
@@ -376,7 +376,7 @@ Dark, light, high contrast (black ground, bright marks, for a projector or a far
 
 Persisted to localStorage:
 - Layout: where each panel is and its size, which panels show; saved layouts; whether the Strings panel shows its controls- Analysis fields and font scale
-- Staff clef; the previous chord shown on staff and piano (`show-prev-chord`)
+- Staff clef; the previous chord shown on staff and piano (`show-prev-chord`); the piano's keys lit or with a dot (`piano-keys`)
 - CoF b/♯ (without a key), minor/dim rings, degrees, sevenths
 - Key panel font scale, triads / sevenths, sections shown
 - View window background

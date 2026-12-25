@@ -6,7 +6,7 @@ import { subscribeView, VIEW_BACKGROUNDS, VIEW_NAMES } from './channel'
 import type { ViewName, ViewBackground, ViewState } from './channel'
 import { renderStaff, STAFF_CLEFS, STAFF_NAMES } from '../diagrams/staff'
 import { staffLabels } from '../detector/analyzer'
-import { renderPiano } from '../diagrams/piano'
+import { renderPiano, PIANO_KEYS } from '../diagrams/piano'
 import { renderIso, loadIsoOptions } from '../diagrams/iso'
 import { renderGuitar, setGuitarScaleContext } from '../diagrams/guitar'
 import { renderCircleOfFifths, cofAccidentalFor } from '../diagrams/cof'
@@ -55,7 +55,7 @@ export function renderView(view: ViewName, el: HTMLElement, s: ViewState) {
   else if (view === 'cof') renderCircleOfFifths(el, s.key, s.symbol, () => {}, 400, { ...cofOptions(s.key), backdrop: color('bg') })
   else if (view === 'piano') {
     const scale = loadBool('piano-scale', false) && s.key ? scaleInfo(scaleSymbol(s.key, 'key')) : null
-    renderPiano(el, s.notes, s.symbol ? s.function : null, undefined, null, scale)
+    renderPiano(el, s.notes, s.symbol ? s.function : null, undefined, null, scale, loadChoice('piano-keys', PIANO_KEYS, 'key'))
   }
   else if (view === 'iso') {
     renderIso(el, s.notes, s.symbol && s.function !== 'unknown' ? s.function : null, s.key, loadIsoOptions())
@@ -96,7 +96,7 @@ export function runViewerFromUrl(): boolean {
   // Guitar tuning, CoF options, the staff clef, language and note names live in localStorage: when
   // the main window changes them, the view reloads with them (songs are saved there too, and are ignored).
   window.addEventListener('storage', e => {
-    if (e.key && /^(guitar-|cof-|staff-clef|staff-names$|piano-scale$|iso-|lang$|note-names$)/.test(e.key)) location.reload()
+    if (e.key && /^(guitar-|cof-|staff-clef|staff-names$|piano-scale$|piano-keys$|iso-|lang$|note-names$)/.test(e.key)) location.reload()
   })
   return true
 }

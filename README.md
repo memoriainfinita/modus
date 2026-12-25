@@ -69,7 +69,7 @@ Each field can be toggled individually. Font scale adjustable with +/−.
 Every element is a panel on a grid: drag it by its title, resize it from its corner, hide it with ×; it snaps to the grid and the others make room. Diagrams fill their panel. The ▦ menu has ready-made layouts (Standard, Study, Class, Transcription, Recording), layouts you save under a name, and a box per panel to show or hide it, under Harmony, Practice and Tools (metronome, tuner and player). On a phone the panels stack in one column.
 
 - **Chord** — the name, its notes and the alternative readings; it grows with its panel
-- **Staff** (abcjs) — grand staff (treble and bass, split at middle C), or treble or bass alone; key signature follows the active key; ⇠ writes the previous chord before it, faded, to see the voices move (on the piano it lights the previous keys)
+- **Staff** (abcjs) — grand staff (treble and bass, split at middle C), or treble or bass alone; key signature follows the active key; ⇠ writes the previous chord before it, faded, to see the voices move (on the piano it marks the previous keys with a dot)
 - **Analysis** — all harmonic analysis fields, each field individually togglable; font scale +/−
 - **Progressions** — every named progression of UMT (ii-V-I, blues, rhythm changes, Coltrane changes, Andalusian cadence…) in the key, bar by bar with numerals and cadences and a sentence on what it is; click a chord to hear and analyse it, ▶ to play the whole progression
 - **Microphone and Tuner** — 🎤 hears what is sung or played: one note at a time (a melody, a voice, a wind instrument) goes to the detector and the scales of the melody; chords heard by a model (Spotify's Basic Pitch, in a worker), under a second behind what is played. The tuner shows the note, the cents and the frequency
@@ -90,7 +90,7 @@ Click a chord to play it and show it in the detector; the key stays. The chord o
 
 - **Next** — chords that can follow the one on screen, each with every reason: where it resolves, the cadence it makes, the named progressions it continues, usual borrowings and substitutes; click one to hear it
 - **Metronome** — meters including additive ones, cycles (talas, flamenco compás, aksak), claves, Euclidean rhythms, polyrhythms, subdivisions, tap tempo and a tempo trainer, drawn as a necklace of beats
-- **Piano** (notae) — as many octaves as the panel fits, click any key to play; optionally the key's scale on every octave
+- **Piano** (notae) — as many octaves as the panel fits, click any key to play; the keys that sound are lit whole or with a dot (⋯ menu); optionally the key's scale on every octave
 - **Isomorphic** (notae) — a hexagon grid (harmonic table, Wicki-Hayden, Gerhard, Jankó, custom) where a chord keeps its shape in every key; click a cell to play
 - **Velocity** — how hard each note on screen was struck, as a bar and a number
 
@@ -205,7 +205,7 @@ pnpm test:e2e:midi    # real Web MIDI in Chrome and Firefox through loopMIDI ("l
                       # Firefox: pnpm exec playwright-core install firefox)
 ```
 
-UMT and notae are served from `vendor/`, pinned in `scripts/vendor.mjs`: UMT to a release tag (same as `package.json`), notae to a commit hash. Bump deliberately after a release of either library, then `pnpm vendor` and the tests. The e2e walk needs network only for the instruments other than the piano.
+UMT and notae are served from `vendor/`, pinned in `scripts/vendor.mjs`: UMT to a release tag (same as `package.json`), notae to a release tag too. Bump deliberately after a release of either library, then `pnpm vendor` and the tests. The e2e walk needs network only for the instruments other than the piano.
 
 CI (`.github/workflows/ci.yml`) typechecks, runs the unit tests and the build, runs the browser walk (`pnpm test:e2e`, in the runner's Chrome), and on `main`, when all pass, publishes the app to GitHub Pages. The real Web MIDI run (`test:e2e:midi`) stays on a machine with loopMIDI.
 

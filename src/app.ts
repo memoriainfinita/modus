@@ -6,7 +6,7 @@ import { initAudioOnGesture, GM_INSTRUMENT_GROUPS, unlockAudioOnAnyGesture, prel
 import { outLiveOn, outLiveOff, outSustain, outPreview, getOutputs, getOutputSettings, chooseOutput, setOutputChannel, setThru, outputLoops } from './output/midi-out'
 import { renderStaff, STAFF_CLEFS, STAFF_NAMES } from './diagrams/staff'
 import { openPresentation, closePresentation, isPresenting } from './view/presentation'
-import { renderPiano, containerOctaves } from './diagrams/piano'
+import { renderPiano, containerOctaves, PIANO_KEYS } from './diagrams/piano'
 import { renderIso, loadIsoOptions, wireIsoMenu } from './diagrams/iso'
 import { renderVelocity } from './diagrams/velocity'
 import type { NoteVelocity } from './diagrams/velocity'
@@ -71,6 +71,7 @@ let cofShow7ths    = loadBool('cof-show-7ths', false)
 // Staff and piano also show the chord before, to see each voice move
 let showPrevChord  = loadBool('show-prev-chord', false)
 let showPianoScale = loadBool('piano-scale', false)
+let pianoKeys = loadChoice('piano-keys', PIANO_KEYS, 'key')
 const isoOptions = loadIsoOptions()
 
 const analysisFieldsVisible = Object.fromEntries(
@@ -386,6 +387,17 @@ function wireLayoutEvents() {
     showScale()
     renderZone1Diagrams(displayedNotes(), selectedSymbol())
   })
+
+  // What sounds: the whole key lit, or a dot on it
+  const keyChips = [...document.querySelectorAll<HTMLElement>('#menu-piano [data-piano-keys]')]
+  const showPianoKeys = () => keyChips.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.pianoKeys === pianoKeys)))
+  showPianoKeys()
+  keyChips.forEach(b => b.addEventListener('click', () => {
+    pianoKeys = b.dataset.pianoKeys as typeof pianoKeys
+    save('piano-keys', pianoKeys)
+    showPianoKeys()
+    renderZone1Diagrams(displayedNotes(), selectedSymbol())
+  }))
 
   wireIsoMenu(isoOptions, () => renderZone1Diagrams(displayedNotes(), selectedSymbol()))
 
@@ -1088,8 +1100,8 @@ function renderZone1Diagrams(noteNames: string[], chordSymbol: string | null) {
     renderStaff($('staff-container'), noteNames, STAFF_WIDTH, key, 1, staffClef, prev, labels))
   const fn = chordSymbol ? state.analysis?.function ?? null : null
   const pianoScale = showPianoScale && key ? scaleInfo(scaleSymbol(key, 'key')) : null
-  renderIfChanged('piano', `${notes}|${fn}|${prev?.join(' ')}|${containerOctaves($('piano-container'))}|${pianoScale?.names.join(' ')}`, () =>
-    renderPiano($('piano-container'), noteNames, fn, onPianoPress, prev, pianoScale))
+  renderIfChanged('piano', `${notes}|${fn}|${prev?.join(' ')}|${containerOctaves($('piano-container'))}|${pianoScale?.names.join(' ')}|${pianoKeys}`, () =>
+    renderPiano($('piano-container'), noteNames, fn, onPianoPress, prev, pianoScale, pianoKeys))
   const isoEl = $('iso-container')
   renderIfChanged('iso', `${notes}|${fn}|${key}|${JSON.stringify(isoOptions)}|${isoEl.clientWidth}x${isoEl.clientHeight}`, () =>
     renderIso(isoEl, noteNames, fn, key, isoOptions, onPianoPress))

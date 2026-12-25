@@ -934,6 +934,10 @@
     "staff.names.degrees": "Degrees",
     "staff.prev.title": "Write the chord before next to this one, to see each voice move",
     "piano.prev.title": "Mark the keys of the chord before, to see each voice move",
+    "menu.pianoKeys": "Keys played",
+    "piano.keys.title": "How the keys that sound are shown: the whole key in its colour, or a dot on it",
+    "piano.keys.key": "Lit",
+    "piano.keys.dot": "Dot",
     "menu.scale": "Scale",
     "piano.scale.title": "Mark the key's scale on the keyboard, its tonic stronger, under the keys played",
     // Isomorphic keyboard panel
@@ -2016,6 +2020,10 @@
     "staff.names.degrees": "Grados",
     "staff.prev.title": "Escribir el acorde anterior junto a este, para ver moverse cada voz",
     "piano.prev.title": "Marcar las teclas del acorde anterior, para ver moverse cada voz",
+    "menu.pianoKeys": "Teclas tocadas",
+    "piano.keys.title": "C\xF3mo se ven las teclas que suenan: la tecla entera en su color, o un punto sobre ella",
+    "piano.keys.key": "Iluminada",
+    "piano.keys.dot": "Punto",
     "menu.scale": "Escala",
     "piano.scale.title": "Marcar en el teclado la escala de la tonalidad, su t\xF3nica m\xE1s fuerte, bajo las teclas tocadas",
     // Panel del teclado isomórfico
@@ -6890,6 +6898,77 @@ ${explainCadence(cadence)}` : "");
     onPrefChange(refresh);
   }
 
+  // src/diagrams/piano.ts
+  var isNarrow = () => typeof matchMedia !== "undefined" && matchMedia("(max-width: 720px)").matches;
+  var OCTAVE_W = 196;
+  var EDGE_W = 20;
+  var PIANO_H = 223;
+  var MIN_OCTAVES = 2;
+  var MAX_OCTAVES = 7;
+  function pianoOctaves(width, height, narrow2) {
+    if (narrow2) return MIN_OCTAVES;
+    if (!width || !height) return 4;
+    const fit = Math.floor((width * PIANO_H / height - EDGE_W) / OCTAVE_W);
+    return Math.max(MIN_OCTAVES, Math.min(MAX_OCTAVES, fit));
+  }
+  function pianoRange(noteNames, octaves) {
+    const from = 4 - Math.floor(octaves / 2), to = from + octaves - 1;
+    const played2 = noteNames.map(noteNameToMidi).filter((m) => m !== null).map((m) => Math.floor(m / 12) - 1);
+    const low = Math.min(from, ...played2), high = Math.max(to, ...played2);
+    return { from: `C${Math.max(0, low)}`, to: `B${Math.min(8, high)}` };
+  }
+  var PIANO_KEYS = ["key", "dot"];
+  function scaleKeysIn(range2, scale) {
+    const low = noteNameToMidi(range2.from), high = noteNameToMidi(range2.to);
+    if (low === null || high === null) return [];
+    const keys = [];
+    for (let m = low; m <= high; m++) {
+      const i = scale.pitchClasses.indexOf(m % 12);
+      if (i >= 0) keys.push({ midi: m, name: nameAtMidi(scale.names[i], m) ?? midiToNoteName(m) });
+    }
+    return keys;
+  }
+  var containerOctaves = (el2) => pianoOctaves(el2.clientWidth, el2.clientHeight, isNarrow());
+  function renderPiano(container2, noteNames, fn, onPress, prevNotes = null, scale = null, keysAs = "key") {
+    const color2 = functionColor(fn);
+    const now = new Set(noteNames.map(noteNameToMidi));
+    const before = (prevNotes ?? []).filter((n) => !now.has(noteNameToMidi(n)));
+    const range2 = pianoRange([...noteNames, ...before], containerOctaves(container2));
+    const taken = new Set([...noteNames, ...before].map(noteNameToMidi));
+    const scaleKeys = scale ? scaleKeysIn(range2, scale).filter((k) => !taken.has(k.midi)) : [];
+    const keys = [...noteNames, ...before, ...scaleKeys.map((k) => k.name)];
+    const colors = [
+      ...noteNames.map(() => color2),
+      ...before.map(() => neutralColor()),
+      ...scaleKeys.map((k) => color(k.midi % 12 === scale.pitchClasses[0] ? "piano-scale-root" : "piano-scale"))
+    ];
+    container2.innerHTML = Notae.renderPiano({
+      name: "",
+      keys,
+      colors,
+      range: range2,
+      highlights: noteNames.map(() => keysAs)
+    }, {
+      pianoWhiteKeyColor: color("piano-white"),
+      pianoWhiteKeyStrokeColor: color("piano-white-stroke"),
+      pianoBlackKeyColor: color("piano-black"),
+      pianoBlackKeyStrokeColor: color("piano-black-stroke"),
+      stringLabelColor: color("piano-label"),
+      pianoBlackKeyLabelColor: color("piano-black-label")
+    });
+    localizeDrawnNoteNames(container2);
+    container2.querySelectorAll("rect[data-note]").forEach((el2) => {
+      const midi = noteNameToMidi(el2.dataset.note);
+      if (midi === null) return;
+      el2.style.cursor = "pointer";
+      el2.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        onPress?.(midi, e.pointerId);
+      });
+    });
+  }
+
   // src/diagrams/iso.ts
   var ISO_LAYOUTS = ["harmonic", "wicki", "gerhard", "janko", "custom"];
   var ISO_SIZES = ["small", "medium", "large"];
@@ -7972,7 +8051,10 @@ ${explainCadence(cadence)}` : "");
       <div class="menu-chips" role="group" aria-label="${t("menu.staffNames")}" title="${t("staff.names.title")}">${STAFF_NAMES.map((n) => `<button type="button" class="menu-chip" data-staff-names="${n}" data-label="${escapeHtml(`${t("menu.staffNames")}: ${t(`staff.names.${n}`)}`)}" aria-pressed="false">${t(`staff.names.${n}`)}</button>`).join("")}</div>
       ${item("btn-staff-prev", t("menu.prev"), t("staff.prev.title"))}`;
       case "piano":
-        return item("btn-piano-prev", t("menu.prev"), t("piano.prev.title")) + item("btn-piano-scale", t("menu.scale"), t("piano.scale.title"));
+        return `
+      ${heading(t("menu.pianoKeys"))}
+      <div class="menu-chips" role="group" aria-label="${t("menu.pianoKeys")}" title="${t("piano.keys.title")}">${PIANO_KEYS.map((k) => `<button type="button" class="menu-chip" data-piano-keys="${k}" data-label="${escapeHtml(`${t("menu.pianoKeys")}: ${t(`piano.keys.${k}`)}`)}" aria-pressed="false">${t(`piano.keys.${k}`)}</button>`).join("")}</div>
+      ${item("btn-piano-prev", t("menu.prev"), t("piano.prev.title"))}${item("btn-piano-scale", t("menu.scale"), t("piano.scale.title"))}`;
       case "iso":
         return isoMenu();
       case "analysis":
@@ -8398,75 +8480,6 @@ ${explainCadence(cadence)}` : "");
     else fitRows();
   }
 
-  // src/diagrams/piano.ts
-  var isNarrow = () => typeof matchMedia !== "undefined" && matchMedia("(max-width: 720px)").matches;
-  var OCTAVE_W = 196;
-  var EDGE_W = 20;
-  var PIANO_H = 223;
-  var MIN_OCTAVES = 2;
-  var MAX_OCTAVES = 7;
-  function pianoOctaves(width, height, narrow2) {
-    if (narrow2) return MIN_OCTAVES;
-    if (!width || !height) return 4;
-    const fit = Math.floor((width * PIANO_H / height - EDGE_W) / OCTAVE_W);
-    return Math.max(MIN_OCTAVES, Math.min(MAX_OCTAVES, fit));
-  }
-  function pianoRange(noteNames, octaves) {
-    const from = 4 - Math.floor(octaves / 2), to = from + octaves - 1;
-    const played2 = noteNames.map(noteNameToMidi).filter((m) => m !== null).map((m) => Math.floor(m / 12) - 1);
-    const low = Math.min(from, ...played2), high = Math.max(to, ...played2);
-    return { from: `C${Math.max(0, low)}`, to: `B${Math.min(8, high)}` };
-  }
-  function scaleKeysIn(range2, scale) {
-    const low = noteNameToMidi(range2.from), high = noteNameToMidi(range2.to);
-    if (low === null || high === null) return [];
-    const keys = [];
-    for (let m = low; m <= high; m++) {
-      const i = scale.pitchClasses.indexOf(m % 12);
-      if (i >= 0) keys.push({ midi: m, name: nameAtMidi(scale.names[i], m) ?? midiToNoteName(m) });
-    }
-    return keys;
-  }
-  var containerOctaves = (el2) => pianoOctaves(el2.clientWidth, el2.clientHeight, isNarrow());
-  function renderPiano(container2, noteNames, fn, onPress, prevNotes = null, scale = null) {
-    const color2 = functionColor(fn);
-    const now = new Set(noteNames.map(noteNameToMidi));
-    const before = (prevNotes ?? []).filter((n) => !now.has(noteNameToMidi(n)));
-    const range2 = pianoRange([...noteNames, ...before], containerOctaves(container2));
-    const taken = new Set([...noteNames, ...before].map(noteNameToMidi));
-    const scaleKeys = scale ? scaleKeysIn(range2, scale).filter((k) => !taken.has(k.midi)) : [];
-    const keys = [...noteNames, ...before, ...scaleKeys.map((k) => k.name)];
-    const colors = [
-      ...noteNames.map(() => color2),
-      ...before.map(() => neutralColor()),
-      ...scaleKeys.map((k) => color(k.midi % 12 === scale.pitchClasses[0] ? "piano-scale-root" : "piano-scale"))
-    ];
-    container2.innerHTML = Notae.renderPiano({
-      name: "",
-      keys,
-      colors,
-      range: range2
-    }, {
-      pianoWhiteKeyColor: color("piano-white"),
-      pianoWhiteKeyStrokeColor: color("piano-white-stroke"),
-      pianoBlackKeyColor: color("piano-black"),
-      pianoBlackKeyStrokeColor: color("piano-black-stroke"),
-      stringLabelColor: color("piano-label"),
-      pianoBlackKeyLabelColor: color("piano-black-label")
-    });
-    localizeDrawnNoteNames(container2);
-    container2.querySelectorAll("rect[data-note]").forEach((el2) => {
-      const midi = noteNameToMidi(el2.dataset.note);
-      if (midi === null) return;
-      el2.style.cursor = "pointer";
-      el2.addEventListener("pointerdown", (e) => {
-        if (e.button !== 0) return;
-        e.preventDefault();
-        onPress?.(midi, e.pointerId);
-      });
-    });
-  }
-
   // src/diagrams/velocity.ts
   function renderVelocity(container2, notes2) {
     if (!notes2.length) {
@@ -8690,7 +8703,7 @@ ${explainCadence(cadence)}` : "");
     }, 400, { ...cofOptions(s.key), backdrop: color("bg") });
     else if (view4 === "piano") {
       const scale = loadBool("piano-scale", false) && s.key ? scaleInfo(scaleSymbol(s.key, "key")) : null;
-      renderPiano(el2, s.notes, s.symbol ? s.function : null, void 0, null, scale);
+      renderPiano(el2, s.notes, s.symbol ? s.function : null, void 0, null, scale, loadChoice("piano-keys", PIANO_KEYS, "key"));
     } else if (view4 === "iso") {
       renderIso(el2, s.notes, s.symbol && s.function !== "unknown" ? s.function : null, s.key, loadIsoOptions());
       return;
@@ -8725,7 +8738,7 @@ ${explainCadence(cadence)}` : "");
       if (last) renderView(view4, el2, last);
     });
     window.addEventListener("storage", (e) => {
-      if (e.key && /^(guitar-|cof-|staff-clef|staff-names$|piano-scale$|iso-|lang$|note-names$)/.test(e.key)) location.reload();
+      if (e.key && /^(guitar-|cof-|staff-clef|staff-names$|piano-scale$|piano-keys$|iso-|lang$|note-names$)/.test(e.key)) location.reload();
     });
     return true;
   }
@@ -11183,6 +11196,7 @@ ${explainCadence(c.cadence)}` : ""}`;
   var cofShow7ths = loadBool("cof-show-7ths", false);
   var showPrevChord = loadBool("show-prev-chord", false);
   var showPianoScale = loadBool("piano-scale", false);
+  var pianoKeys = loadChoice("piano-keys", PIANO_KEYS, "key");
   var isoOptions = loadIsoOptions();
   var analysisFieldsVisible = Object.fromEntries(
     // Every field shown at first but Movable do, for who sings: from the panel's menu
@@ -11500,6 +11514,15 @@ ${explainCadence(c.cadence)}` : ""}`;
       showScale();
       renderZone1Diagrams(displayedNotes(), selectedSymbol());
     });
+    const keyChips = [...document.querySelectorAll("#menu-piano [data-piano-keys]")];
+    const showPianoKeys = () => keyChips.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pianoKeys === pianoKeys)));
+    showPianoKeys();
+    keyChips.forEach((b) => b.addEventListener("click", () => {
+      pianoKeys = b.dataset.pianoKeys;
+      save("piano-keys", pianoKeys);
+      showPianoKeys();
+      renderZone1Diagrams(displayedNotes(), selectedSymbol());
+    }));
     wireIsoMenu(isoOptions, () => renderZone1Diagrams(displayedNotes(), selectedSymbol()));
     ANALYSIS_FIELD_KEYS.forEach((f) => {
       $2(`btn-field-${f}`).addEventListener("click", () => {
@@ -12123,7 +12146,7 @@ ${explainCadence(c.cadence)}` : ""}`;
     renderIfChanged("staff", `${notes2}|${key}|${staffClef}|${prev?.join(" ")}|${labels?.join(" ")}`, () => renderStaff($2("staff-container"), noteNames, STAFF_WIDTH, key, 1, staffClef, prev, labels));
     const fn = chordSymbol ? state.analysis?.function ?? null : null;
     const pianoScale = showPianoScale && key ? scaleInfo(scaleSymbol(key, "key")) : null;
-    renderIfChanged("piano", `${notes2}|${fn}|${prev?.join(" ")}|${containerOctaves($2("piano-container"))}|${pianoScale?.names.join(" ")}`, () => renderPiano($2("piano-container"), noteNames, fn, onPianoPress, prev, pianoScale));
+    renderIfChanged("piano", `${notes2}|${fn}|${prev?.join(" ")}|${containerOctaves($2("piano-container"))}|${pianoScale?.names.join(" ")}|${pianoKeys}`, () => renderPiano($2("piano-container"), noteNames, fn, onPianoPress, prev, pianoScale, pianoKeys));
     const isoEl = $2("iso-container");
     renderIfChanged("iso", `${notes2}|${fn}|${key}|${JSON.stringify(isoOptions)}|${isoEl.clientWidth}x${isoEl.clientHeight}`, () => renderIso(isoEl, noteNames, fn, key, isoOptions, onPianoPress));
     const spoken = noteNames.map(noteLabel).join(" ") || t("a11y.nothing");

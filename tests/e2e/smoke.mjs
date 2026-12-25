@@ -78,6 +78,11 @@ function assert(cond, msg) { if (!cond) throw new Error(msg) }
 
 const text = sel => page.locator(sel).first().innerText()
 // A panel option lives in the panel's ⋯ menu: opened, the option clicked, closed with Esc
+// The piano's keys drawn in a colour of their own
+const litKeys = () => page.locator('#piano-container rect[data-note]').evaluateAll(rs => {
+  const plain = ['white', 'black'].map(n => getComputedStyle(document.documentElement).getPropertyValue(`--piano-${n}`).trim())
+  return rs.filter(r => !plain.includes(r.getAttribute('fill'))).map(r => r.dataset.note)
+})
 const option = async (panel, sel) => {
   await page.click(`#mod-${panel} .module-more`)
   await page.click(sel)
@@ -1250,7 +1255,7 @@ await check('input channel filter: other channels are not read', async () => {
   await page.keyboard.press('Escape')
   await page.evaluate(() => [60, 64, 67].forEach(n => window.__midi([0x90, n, 100])))   // channel 1
   await page.waitForTimeout(100)
-  const ignored = await page.locator('#piano-container circle').count()
+  const ignored = (await litKeys()).length
   await page.evaluate(() => [60, 64, 67].forEach(n => window.__midi([0x80, n, 0])))
   await page.evaluate(() => [62, 65, 69].forEach(n => window.__midi([0x91, n, 100])))   // channel 2
   await page.waitForTimeout(100)
@@ -1415,13 +1420,36 @@ await check('a chord logged on Auto redraws the song but leaves the open key men
   assert(open, 'the key menu closed')
 })
 
+await check('piano: the keys played are lit whole or with a dot, kept on reload; the scale stays in dots', async () => {
+  const dots = () => page.locator('#piano-container circle').count()
+  await setKey('C Major')
+  await on([60, 64, 67, 70])
+  await page.waitForTimeout(100)
+  assert((await litKeys()).join() === 'C4,E4,G4,A#4' && await dots() === 0, `lit: ${await litKeys()}, dots: ${await dots()}`)
+  await option('piano', '#btn-piano-scale')
+  assert((await litKeys()).length === 4 && await dots() >= 11, `with the scale, lit: ${await litKeys()}, dots: ${await dots()}`)
+  await option('piano', '#btn-piano-scale')
+  await option('piano', '#menu-piano [data-piano-keys="dot"]')
+  assert((await litKeys()).length === 0 && await dots() === 4, `as dots, lit: ${await litKeys()}, dots: ${await dots()}`)
+  await off([60, 64, 67, 70])
+  await page.reload()
+  await page.waitForFunction(() => window.UMT && window.Notae)
+  await page.waitForTimeout(200)
+  await on([60, 64, 67])
+  await page.waitForTimeout(100)
+  assert(await dots() === 3, `after a reload, dots: ${await dots()}`)
+  await option('piano', '#menu-piano [data-piano-keys="key"]')
+  assert((await litKeys()).length === 3 && await dots() === 0, 'back to lit keys')
+  await off([60, 64, 67])
+})
+
 await check('the piano lights every spelled note: C# E# G# in F# Major', async () => {
   await setKey('F# Major')
   await on([61, 65, 68])
   await page.waitForTimeout(100)
   assert((await text('.chord-name-badge')) === 'C#', `chord: ${await text('.chord-name-badge')}`)
-  const lit = await page.locator('#piano-container circle').count()
-  assert(lit === 3, `lit keys: ${lit}`)
+  const lit = await litKeys()
+  assert(lit.length === 3, `lit keys: ${lit}`)
   await off([61, 65, 68])
 })
 
