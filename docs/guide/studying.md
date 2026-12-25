@@ -15,7 +15,8 @@ The **Key** panel shows the key without playing: its diatonic chords as triads o
 ## See where it sits
 
 - **Circle of fifths:** click a segment to play it.
-- **Piano and Isomorphic keyboard:** the isomorphic grid keeps a chord's shape the same in every key, which makes patterns visible. It is not in any layout: turn it on in the ▦ menu.
+- **Piano:** the keys that sound are lit in the colour of the chord's function. Its ⋯ menu shows them with a dot instead (**Keys played**), and adds the key's scale (**Scale**) or the keys of the chord before (**Chord before**), both as dots, so what sounds stands out.
+- **Isomorphic keyboard:** the grid keeps a chord's shape the same in every key, which makes patterns visible. It is not in any layout: turn it on in the ▦ menu.
 
 ![The isomorphic keyboard with a chord lit: the same shape repeats wherever the chord sounds](img/isomorphic.png)
 
