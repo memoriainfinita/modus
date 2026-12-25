@@ -322,6 +322,18 @@ await check('history logs a chord after 800 ms', async () => {
   assert(chips[0] === 'Am', `chips: ${chips.join(',')}`)
 })
 
+await check('chords struck in rhythm, faster than the hold, all reach the history', async () => {
+  await page.click('#mod-history .history-clear-btn').catch(() => {})
+  for (const chord of [[60, 64, 67], [57, 60, 64], [53, 57, 60], [55, 59, 62]]) {
+    for (let strike = 0; strike < 4; strike++) { await play(chord, 350); await off(chord); await page.waitForTimeout(50) }
+  }
+  const chips = await page.locator('.history-chip-symbol').allInnerTexts()
+  assert(chips.join() === 'G,F,Am,C', `chips: ${chips.join(',')}`)
+  await page.click('#mod-history .history-clear-btn')
+  await play([57, 60, 64], 900)
+  await off([57, 60, 64])
+})
+
 await check('removing the newest chip lets the same chord log again', async () => {
   await page.locator('.history-chip').first().click({ button: 'right' })
   await play([57, 60, 64], 900)

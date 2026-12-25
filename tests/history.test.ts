@@ -12,7 +12,7 @@ vi.mock('../src/detector/analyzer', () => ({
 
 import {
   getEntries, addEntry, removeEntry, clearHistory,
-  notifyChordDetected, setHistoryChangeCallback, clearHistoryWithUndo, restoreEntries
+  notifyChordDetected, notifyChordReleased, setHistoryChangeCallback, clearHistoryWithUndo, restoreEntries
 } from '../src/history/history'
 
 beforeEach(() => {
@@ -115,7 +115,53 @@ describe('notifyChordDetected', () => {
   })
 
   afterEach(() => {
+    vi.runOnlyPendingTimers()   // no wait left for the next test
     vi.useRealTimers()
+  })
+
+  it('a chord struck again and again counts from its first strike', () => {
+    for (const symbol of ['C', 'Am', 'F', 'G']) {
+      for (let strike = 0; strike < 4; strike++) {
+        notifyChordDetected(symbol, [symbol])
+        vi.advanceTimersByTime(350)
+        notifyChordReleased()
+        vi.advanceTimersByTime(50)
+      }
+    }
+    expect(getEntries().map(e => e.symbol)).toEqual(['G', 'F', 'Am', 'C'])
+  })
+
+  it('it keeps the time of the first strike and the notes of the last', () => {
+    const start = Date.now()
+    notifyChordDetected('C', ['C4', 'E4', 'G4'])
+    vi.advanceTimersByTime(500)
+    notifyChordReleased()
+    notifyChordDetected('C', ['C3', 'E4', 'G4'])
+    vi.advanceTimersByTime(300)
+    expect(getEntries()).toEqual([expect.objectContaining({ symbol: 'C', notes: ['C3', 'E4', 'G4'], at: start, until: undefined })])
+  })
+
+  it('another chord in between starts the wait again', () => {
+    notifyChordDetected('C', [])
+    vi.advanceTimersByTime(500)
+    notifyChordDetected('G', [])
+    vi.advanceTimersByTime(200)
+    notifyChordDetected('C', [])
+    vi.advanceTimersByTime(799)
+    expect(getEntries()).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(getEntries().map(e => e.symbol)).toEqual(['C'])
+  })
+
+  it('a chord taken off the strip waits the whole hold again', () => {
+    notifyChordDetected('C', [])
+    vi.advanceTimersByTime(2000)
+    removeEntry(getEntries()[0].id)
+    notifyChordDetected('C', [])
+    vi.advanceTimersByTime(799)
+    expect(getEntries()).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(getEntries()).toHaveLength(1)
   })
 
   it('adds entry after 800ms debounce', () => {

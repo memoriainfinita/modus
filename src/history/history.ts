@@ -82,20 +82,25 @@ export function clearHistory() {
 
 // The chord being held before it goes to the history: when it started, and its release if
 // that came first (a chord shorter than the hold still has its time)
-let pending: { symbol: string; at: number; until?: number } | null = null
+let pending: { symbol: string; notes: string[]; at: number; until?: number } | null = null
 
 export function notifyChordDetected(symbol: string, notes: string[], at = Date.now()) {
-  if (debounceTimer) clearTimeout(debounceTimer)
-  if (pending?.symbol !== symbol) pending = { symbol, at }
-  else delete pending.until
   // The newest chord struck again: it sounds on, its release is still to come
   if (symbol === lastAutoAppended && entries[0]) delete entries[0].until
+  // The chord already waiting (or logged) struck again: the wait goes on from its first strike.
+  // Starting it over, a chord played in rhythm never reached the history
+  if (pending?.symbol === symbol && (debounceTimer || symbol === lastAutoAppended)) {
+    pending.notes = notes
+    delete pending.until
+    return
+  }
+  if (debounceTimer) clearTimeout(debounceTimer)
+  const held = pending = { symbol, notes, at } as NonNullable<typeof pending>
   debounceTimer = setTimeout(() => {
-    if (symbol !== lastAutoAppended && symbol !== '?') {
-      const p = pending?.symbol === symbol ? pending : null
-      addEntry(symbol, notes, p ? { at: p.at, until: p.until } : undefined)
-      lastAutoAppended = symbol
-    }
+    debounceTimer = null
+    if (symbol === lastAutoAppended || symbol === '?') return
+    addEntry(symbol, held.notes, { at: held.at, until: held.until })
+    lastAutoAppended = symbol
   }, getPref('history-hold-ms'))
 }
 

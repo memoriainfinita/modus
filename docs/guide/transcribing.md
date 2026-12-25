@@ -23,6 +23,6 @@ With the **microphone** (pick it in the Play with menu, or switch it on in the *
 
 ## Keep what you find
 
-Every chord is logged in the **History** after 0.8 s of stability, with its numeral and the cadences and modulations between chips. Click a chip to see it again; drag it onto a measure of the **Song** to keep it. You can also type a chord (`/`).
+Every chord that lasts 0.8 s, held or repeated in rhythm, is logged in the **History**, with its numeral and the cadences and modulations between chips. Click a chip to see it again; drag it onto a measure of the **Song** to keep it. You can also type a chord (`/`).
 
 When you are done, the Song prints as a chord chart. See [Composing](composing.md).

@@ -5589,16 +5589,19 @@ ${bar(prev && lower(prev), lower(notes2), empty)}`;
   }
   var pending2 = null;
   function notifyChordDetected(symbol, notes2, at = Date.now()) {
-    if (debounceTimer) clearTimeout(debounceTimer);
-    if (pending2?.symbol !== symbol) pending2 = { symbol, at };
-    else delete pending2.until;
     if (symbol === lastAutoAppended && entries[0]) delete entries[0].until;
+    if (pending2?.symbol === symbol && (debounceTimer || symbol === lastAutoAppended)) {
+      pending2.notes = notes2;
+      delete pending2.until;
+      return;
+    }
+    if (debounceTimer) clearTimeout(debounceTimer);
+    const held2 = pending2 = { symbol, notes: notes2, at };
     debounceTimer = setTimeout(() => {
-      if (symbol !== lastAutoAppended && symbol !== "?") {
-        const p = pending2?.symbol === symbol ? pending2 : null;
-        addEntry(symbol, notes2, p ? { at: p.at, until: p.until } : void 0);
-        lastAutoAppended = symbol;
-      }
+      debounceTimer = null;
+      if (symbol === lastAutoAppended || symbol === "?") return;
+      addEntry(symbol, held2.notes, { at: held2.at, until: held2.until });
+      lastAutoAppended = symbol;
     }, getPref("history-hold-ms"));
   }
   function notifyChordReleased(at = Date.now()) {
