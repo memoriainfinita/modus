@@ -2331,6 +2331,37 @@ await check('offline: once opened, the app loads and plays without a network', a
   assert(r.status !== '♪ error', `the bundled piano did not load offline: ${r.status}`)
 })
 
+await check('a deploy: opened again, the page and its code are of the same build, whatever the browser keeps', async () => {
+  // As GitHub Pages serves it: each file may be kept ten minutes. The page and the app say their build
+  let build = 1
+  const host = await serve(0, '127.0.0.1', {
+    headers: { 'cache-control': 'max-age=600' },
+    change: (path, raw) => path === 'index.html' ? raw.toString().replace('<head>', `<head><script>window.__page = ${build}</script>`)
+      : path === 'dist/app.js' ? `${raw}\nwindow.__app = ${build}` : null,
+  })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'en-US' })
+  try {
+    await context.addInitScript(FAKE_MIDI)
+    const open = async () => {
+      const p = await context.newPage()
+      await p.goto(host.url)
+      await p.evaluate(() => navigator.serviceWorker.ready)
+      const seen = await p.evaluate(() => `page ${window.__page}, app ${window.__app}`)
+      const kept = await p.evaluate(async () => (await (await caches.match('dist/app.js')).text()).match(/__app = (\d)/)[1])
+      await p.close()
+      return `${seen}, offline ${kept}`
+    }
+    const first = await open()
+    build = 2
+    const second = await open()
+    assert(first === 'page 1, app 1, offline 1', `first visit: ${first}`)
+    assert(second === 'page 2, app 2, offline 2', `after the deploy: ${second}`)
+  } finally {
+    await context.close()
+    host.server.close()
+  }
+})
+
 await browser.close()
 server.close()
 

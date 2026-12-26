@@ -1,7 +1,10 @@
 // Modus service worker: the app works offline once it has been opened.
 // The page and its files (same origin): from the network when there is one, so a new build
-// is seen at once, and from the cache without it. Instrument samples from the soundfont's
-// host: from the cache once fetched, so an instrument played once plays offline.
+// is seen at once, and from the cache without it. The server is always asked (`no-cache`; a
+// file that did not change is not sent again): GitHub Pages lets the browser keep each file
+// ten minutes, and after a deploy the new page could run the code of the build before.
+// Instrument samples from the soundfont's host: from the cache once fetched, so an instrument
+// played once plays offline.
 
 const CACHE = 'modus-v1'
 const SHELL = [
@@ -12,7 +15,7 @@ const SHELL = [
 const SAMPLE_HOST = 'https://gleitz.github.io/'
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()))
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(url => new Request(url, { cache: 'no-cache' })))).then(() => self.skipWaiting()))
 })
 
 self.addEventListener('activate', e => {
@@ -24,7 +27,7 @@ self.addEventListener('activate', e => {
 async function networkFirst(req) {
   const cache = await caches.open(CACHE)
   try {
-    const res = await fetch(req)
+    const res = await fetch(req, { cache: 'no-cache' })
     if (res.ok) cache.put(req, res.clone())
     return res
   } catch {
