@@ -53,7 +53,10 @@ import { spellDetection, spellVoicing } from './theory/spelling'
 import { loadBool, loadChoice, loadNumber, save, setStorageReadOnly } from './ui/storage'
 import { escapeHtml } from './ui/html'
 import { normalizeKey, keyPrefersSharps, keyMode, keyOnParent, KEY_MODES, type KeyMode } from './theory/keys'
-import { loadPanels, renderLayout, applyPanelVisibility, wirePanelToggles, onLayoutChange, currentGrid, layoutCommands, panelMenuCommands, isModuleShown, useLayout, layoutChoices, showModule } from './ui/layout'
+import { loadPanels, renderLayout, applyPanelVisibility, wirePanelToggles, layoutCommands, panelMenuCommands } from './ui/layout'
+import { startDock, onLayoutChange, shownModules, isModuleShown, useLayout, layoutChoices, showModule } from './ui/dock'
+import { MODULE_IDS } from './layout/presets'
+import { byId, queryAll, forEachDocument } from './ui/windows'
 import { applyTheme, onThemeChange, followSystemTheme, color } from './ui/theme'
 import { t, chordLabel, noteLabel, keyLabel, applyDocumentLang, getLang } from './i18n/i18n'
 import { announce, silence, watchIconButtons } from './ui/a11y'
@@ -106,7 +109,7 @@ const state: AppState = {
 
 // ─── DOM refs ─────────────────────────────────────────────────────────────────
 
-const $ = (id: string) => document.getElementById(id)!
+const $ = (id: string) => byId(id)!
 
 /** The static page's own messages, written in the interface language. */
 function translatePage() {
@@ -138,14 +141,17 @@ function init() {
   preloadAudio()
 
   buildLayout()
-  watchIconButtons($('app'))
+  // The panels each on their own too: one may be in another window
+  watchIconButtons($('app'), ...MODULE_IDS.map(id => $(`mod-${id}`)))
   wireShortcuts()
   wireComputerKeyboard()
   setComputerKeyboardChange(updateComputerKeyboardButton)
   document.querySelectorAll('[data-act="keyboard"]').forEach(b => b.addEventListener('click', () => { initAudioOnGesture(); toggleComputerKeyboard() }))
   document.querySelectorAll('[data-act="mic"]').forEach(b => b.addEventListener('click', toggleMic))
-  window.addEventListener('pointerup', onPianoRelease)
-  window.addEventListener('pointercancel', onPianoRelease)
+  forEachDocument(doc => {
+    doc.defaultView!.addEventListener('pointerup', onPianoRelease)
+    doc.defaultView!.addEventListener('pointercancel', onPianoRelease)
+  })
   wireBar()
   wireExplainLinks()
   setModeBtn(getMode())
@@ -154,16 +160,16 @@ function init() {
   wireSettings({ resetEarScore: () => { resetEarScore(); drawEar() } })
   wirePrefMenus()
   // The ear-training panel's menu resets its score as Settings does
-  document.querySelector('#menu-ear [data-ear-reset]')?.addEventListener('click', () => { resetEarScore(); drawEar() })
+  queryAll('#menu-ear [data-ear-reset]')[0]?.addEventListener('click', () => { resetEarScore(); drawEar() })
   $('btn-settings').addEventListener('click', () => openSettings())
   applyZoom()
   onPrefChange(applyPref)
   offerSettingsUndo()
-  const player = document.getElementById('player-container')
+  const player = byId('player-container')
   if (player) renderPlayer(player)
   // The chord at the Player's playhead reaches the detector as heard notes, as the microphone's do
   setPlayerNotesCallback(midis => setHeardNotes(midis, 80, 'player'))
-  const metronome = document.getElementById('metronome-container')
+  const metronome = byId('metronome-container')
   if (metronome) renderMetronome(metronome)
   drawTuner()
   maybeStartTour()
@@ -380,7 +386,7 @@ function wireLayoutEvents() {
   })
 
   // The staves: the three in view, the one chosen marked
-  const clefChips = [...document.querySelectorAll<HTMLElement>('#menu-staff [data-clef]')]
+  const clefChips = queryAll('#menu-staff [data-clef]')
   const showClef = () => clefChips.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.clef === staffClef)))
   showClef()
   clefChips.forEach(b => b.addEventListener('click', () => {
@@ -391,7 +397,7 @@ function wireLayoutEvents() {
   }))
 
   // The column beside the staff: off, names or degrees
-  const nameChips = [...document.querySelectorAll<HTMLElement>('#menu-staff [data-staff-names]')]
+  const nameChips = queryAll('#menu-staff [data-staff-names]')
   const showNames = () => nameChips.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.staffNames === staffNames)))
   showNames()
   nameChips.forEach(b => b.addEventListener('click', () => {
@@ -422,7 +428,7 @@ function wireLayoutEvents() {
   })
 
   // What sounds: the whole key lit, or a dot on it
-  const keyChips = [...document.querySelectorAll<HTMLElement>('#menu-piano [data-piano-keys]')]
+  const keyChips = queryAll('#menu-piano [data-piano-keys]')
   const showPianoKeys = () => keyChips.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.pianoKeys === pianoKeys)))
   showPianoKeys()
   keyChips.forEach(b => b.addEventListener('click', () => {
@@ -509,9 +515,9 @@ function buildLayout() {
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => renderZone1Diagrams(displayedNotes(), selectedSymbol())).observe($('iso-container'))
   // The chord's name fitted to its panel's width again when the panel changes size (full screen, a resize)
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => fitChordName()).observe($('chord-summary'))
-  let shown = currentGrid().map(c => c.id).sort().join()
+  let shown = shownModules().join()
   onLayoutChange(() => {
-    const now = currentGrid().map(c => c.id).sort().join()
+    const now = shownModules().join()
     if (now === shown) return
     shown = now
     for (const k of Object.keys(lastRenderSig)) delete lastRenderSig[k]
@@ -614,7 +620,7 @@ function renderDiagrams() {
 }
 
 function renderExplain() {
-  const el = document.getElementById('explain-container')
+  const el = byId('explain-container')
   if (!el) return
   const items = explainDetection(state.detection, state.analysis, analysisKey(), cadencePrev)
   // The history's harmonic rhythm, when it has one: a term of the progression, not of the chord
@@ -629,12 +635,12 @@ function renderExplain() {
  * hides it, and brought into view; ear training only opens (the question is the user's to ask).
  */
 function wireExplainLinks() {
-  document.getElementById('explain-container')?.addEventListener('click', e => {
+  byId('explain-container')?.addEventListener('click', e => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('.explain-link')
     if (!b) return
     const reveal = (id: 'progressions' | 'ear') => {
       showModule(id, true)
-      document.getElementById(`mod-${id}`)?.scrollIntoView({ block: 'nearest' })
+      byId(`mod-${id}`)?.scrollIntoView({ block: 'nearest' })
     }
     if (b.dataset.do === 'hear') {
       reveal('progressions')
@@ -642,7 +648,7 @@ function wireExplainLinks() {
       showProgression(b.dataset.progression ?? '', true)
     } else {
       reveal('ear')
-      if (showEarMode(b.dataset.ear ?? '')) document.getElementById('ear-new')?.focus()
+      if (showEarMode(b.dataset.ear ?? '')) byId('ear-new')?.focus()
     }
   })
 }
@@ -653,7 +659,7 @@ let liftingNotes = false   // set while MIDI notes of a chord are being released
 let releaseNoted = false   // the release of the chord held has been told to the history
 
 function renderNextPanel() {
-  const el = document.getElementById('next-container')
+  const el = byId('next-container')
   if (!el) return
   const sym = selectedSymbol()
   // Kept until another chord is played: the notes left while a chord is released do not count
@@ -780,7 +786,7 @@ function initLayoutWindow(w: { layout: string; background: string; panels: Windo
   openPresentation(() => {})
   drawEar()
   drawTuner()
-  const metronome = document.getElementById('metronome-container')
+  const metronome = byId('metronome-container')
   if (metronome) renderMetronome(metronome)
   setHistoryChangeCallback(onHistoryChange)
   renderZone3()
@@ -788,7 +794,7 @@ function initLayoutWindow(w: { layout: string; background: string; panels: Windo
   // Preferences changed in the main window (language, theme, a panel's options): drawn again
   // with them. Its songs, history and own layout come over the channel, not from storage.
   window.addEventListener('storage', e => {
-    if (e.key && !/^(modus-song|layout$|midi-|storage-persist)/.test(e.key)) location.reload()
+    if (e.key && !/^(modus-song|layout$|midi-|storage-persist|dock)/.test(e.key)) location.reload()
   })
 }
 
@@ -869,7 +875,7 @@ function wireViewMenu() {
   // On a phone, More: presentation and the diagrams to a file
   wirePopover($('more-menu'), [$('tab-more')])
   $('more-present').addEventListener('click', e => { e.stopPropagation(); togglePresentation() })
-  document.querySelectorAll<HTMLButtonElement>('[data-export]').forEach(btn => {
+  queryAll<HTMLButtonElement>('[data-export]').forEach(btn => {
     btn.addEventListener('click', async () => {
       const ok = await exportDiagram(btn.dataset.export as ExportTarget, btn.dataset.format as 'svg' | 'png', selectedSymbol() ?? analysisKey())
       if (!ok) btn.classList.add('invalid')
@@ -1196,7 +1202,7 @@ function drawTuner(error?: string) {
   document.querySelectorAll('[data-act="mic"]').forEach(b => b.classList.toggle('active-mode', isMicOn()))
   // An open microphone always shows, in the input's status in the bar
   document.querySelectorAll<HTMLElement>('[data-on="mic"]').forEach(i => { i.hidden = !isMicOn() })
-  const el = document.getElementById('tuner-container')
+  const el = byId('tuner-container')
   if (el) renderTuner(el, { toggle: toggleMic }, error)
 }
 
@@ -1204,24 +1210,25 @@ function toggleMic() {
   if (isMicOn()) { stopMic(); return }
   startMic({
     notes: (midis, velocity) => setHeardNotes(midis, velocity),
-    frame: heard => { const el = document.getElementById('tuner-container'); if (el) updateTuner(el, heard) },
+    frame: heard => { const el = byId('tuner-container'); if (el) updateTuner(el, heard) },
     state: (_on, error) => drawTuner(error),
   })
 }
 
 function drawEar() {
-  const ear = document.getElementById('ear-container')
+  const ear = byId('ear-container')
   if (ear) renderEar(ear, { show: showEarAnswer })
 }
 
 /**
- * The interface scaled as chosen in Settings (100 % is the browser's own size). The CSS
- * reads --zoom where a size comes from the window (vh, vw), which zoom does not shrink:
+ * The interface scaled as chosen in Settings (100 % is the browser's own size): --zoom, which the
+ * CSS gives to the page but not to the dock, whose panels take it one by one (a dragged panel is
+ * measured in the window's own pixels). It also reads --zoom where a size comes from the window
+ * (vh, vw), which zoom does not shrink:
  * the dialogs and presentation divide by it to stay inside the window.
  */
 function applyZoom() {
   const z = getPref('ui-zoom')
-  document.body.style.zoom = z === 100 ? '' : String(z / 100)
   document.documentElement.style.setProperty('--zoom', String(z / 100))
 }
 
@@ -1259,7 +1266,7 @@ function showEarAnswer(q: EarQuestion) {
 // A progression is written in the analysis key; drawn again when the key changes
 let progressionsKey: string | null | undefined
 function renderProgressionPanel() {
-  const el = document.getElementById('progressions-container')
+  const el = byId('progressions-container')
   if (!el || progressionsKey === analysisKey()) return
   progressionsKey = analysisKey()
   renderProgressions(el, analysisKey(), {
@@ -1645,7 +1652,7 @@ function barCommands(): Command[] {
     { label: t('cmd.settings'), run: () => openSettings() },
     { label: t('cmd.help'), hint: '?', run: toggleHelp },
     { label: t('cmd.tour'), run: startTour },
-    ...[...document.querySelectorAll<HTMLElement>('.module-menu [data-export]')].map(b => ({
+    ...queryAll('.module-menu [data-export]').map(b => ({
       label: t('cmd.export', { name: t(`view.${b.dataset.export as ViewName}`), format: b.dataset.format!.toUpperCase() }), hint: t('views.save'), run: () => b.click(),
     })),
     ...settingsCommands(),
@@ -1661,6 +1668,5 @@ function barCommands(): Command[] {
 // A view window (?view=…) shows one element and nothing else: no MIDI, no audio. A layout
 // window (?window=…) shows a whole layout, drawn from the main window's state.
 if (!runViewerFromUrl()) {
-  if (layoutWindow) initLayoutWindow(layoutWindow)
-  else init()
+  void startDock().then(() => { if (layoutWindow) initLayoutWindow(layoutWindow); else init() })
 }

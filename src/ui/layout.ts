@@ -1,6 +1,6 @@
-// Page structure: the toolbar and the panels on the layout grid (layout/grid.ts). Every
-// panel is built once and shown where the layout puts it, or hidden; moving and resizing
-// snap to the grid. Behaviour inside the panels is wired in app.ts.
+// Page structure: the toolbar, the menus and the panels' contents. Every panel is built once, in a store
+// out of sight, and the dock shows it where the layout puts it (ui/dock.ts). Behaviour inside the panels
+// is wired in app.ts.
 
 import type { AppState } from '../types'
 import { ALL_KEYS, CHURCH_MODES } from '../theory/keys'
@@ -9,11 +9,12 @@ import { GM_INSTRUMENT_GROUPS, getCurrentInstrument, getVolume } from '../audio/
 import { setGuitarControlsVisible } from '../diagrams/guitar'
 import { ANALYSIS_FIELD_KEYS, fieldTooltip, fieldLabel, rowLabel } from '../detector/analysis-panel'
 import type { AnalysisFieldKey } from '../detector/analysis-panel'
-import { loadBool, loadJSON, save } from './storage'
+import { loadBool, save } from './storage'
 import { escapeHtml } from './html'
 import { showUndo, dismiss as dismissUndo } from './undo'
 import { fitSvg } from './fit'
-import { announce } from './a11y'
+import { activeLayout, canResetLayout, deleteLayout, isModuleShown, mountPanels, onLayoutChange, openLayout, openLayoutMenu, openPanelMenu, resetLayout, saveLayoutAs, savedLayouts, showModule, shownModules, zoom } from './dock'
+import { byId, forEachDocument, queryAll, registerPanelRoot } from './windows'
 import { buildSettings } from './settings'
 import { ICONS, LOGO } from './icons'
 import { wirePopover } from './popover'
@@ -27,79 +28,19 @@ import { VIEW_NAMES, VIEW_BACKGROUNDS } from '../view/channel'
 import { WINDOW_PANELS } from '../view/mirror'
 import type { ViewName, ViewBackground } from '../view/channel'
 import { t, keyLabel } from '../i18n/i18n'
-import { COLS, placeCell, addCell, removeCell, parseGrid, fitGrid, twoColumns } from '../layout/grid'
-import type { Cell, Grid } from '../layout/grid'
-import { MODULE_IDS, MODULE_GROUPS, MODULE_SIZE, PRESETS, PRESET_IDS } from '../layout/presets'
-import type { ModuleId, PresetId } from '../layout/presets'
+import { MODULE_IDS, MODULE_GROUPS, PRESET_IDS } from '../layout/presets'
+import type { ModuleId } from '../layout/presets'
 import { metronomeMenuHtml } from '../metronome/panel'
 
 export type Panels = AppState['panels']
 
 const viewLabel = (v: ViewName) => t(`view.${v}`)
 
-const $ = (id: string) => document.getElementById(id)!
+const $ = (id: string) => byId(id)!
 
 /** Whether the Strings panel shows its controls, as last left. */
 export function loadPanels(): Panels {
   return { guitarControls: loadBool('panel-guitarControls', true) }
-}
-
-// ─── Layout state ────────────────────────────────────────────────────────────
-
-let grid: Grid = parseGrid(loadJSON<unknown>('layout', null), MODULE_IDS) ?? PRESETS.standard
-const savedLayouts: Record<string, Grid> = loadSavedLayouts()
-const layoutListeners: (() => void)[] = []
-
-function loadSavedLayouts(): Record<string, Grid> {
-  const raw = loadJSON<unknown>('layouts', {})
-  const out: Record<string, Grid> = Object.create(null)   // a layout may be called "constructor"
-  if (raw && typeof raw === 'object') {
-    for (const [name, value] of Object.entries(raw)) {
-      const g = parseGrid(value, MODULE_IDS)
-      if (g && name.trim()) out[name] = g
-    }
-  }
-  return out
-}
-
-export function currentGrid(): Grid { return grid }
-export function isModuleShown(id: ModuleId): boolean { return grid.some(c => c.id === id) }
-
-/** Calls back after the layout changes: panels moved, resized, shown or hidden. */
-export function onLayoutChange(f: () => void) { layoutListeners.push(f) }
-
-function setGrid(next: Grid, persist = true) {
-  grid = next
-  applyGrid()
-  if (persist) save('layout', grid)
-  layoutListeners.forEach(f => f())
-}
-
-export function applyPreset(id: PresetId) { setGrid(PRESETS[id].map(c => ({ ...c }))) }
-
-/** The layouts a window can show: the presets, then the saved ones by name. */
-export function layoutChoices(): { id: string; label: string }[] {
-  return [
-    ...PRESET_IDS.map(p => ({ id: p, label: t(`layout.preset.${p}`) })),
-    ...Object.keys(savedLayouts).sort((a, b) => a.localeCompare(b)).map(n => ({ id: `saved:${n}`, label: n })),
-  ]
-}
-
-/**
- * A layout window's layout, before the page is built: a preset id or "saved:name". Never
- * stored, so the main window's layout stays its own. False when there is no such layout.
- */
-export function useLayout(id: string): boolean {
-  const next = (PRESET_IDS as readonly string[]).includes(id) ? PRESETS[id as PresetId]
-    : id.startsWith('saved:') ? savedLayouts[id.slice(6)] : undefined
-  if (!next) return false
-  grid = next.map(c => ({ ...c }))
-  return true
-}
-
-export function showModule(id: ModuleId, shown: boolean) {
-  if (shown === isModuleShown(id)) return
-  setGrid(shown ? addCell(grid, { id, x: 0, ...MODULE_SIZE[id] }) : removeCell(grid, id))
 }
 
 // ─── Page ────────────────────────────────────────────────────────────────────
@@ -109,22 +50,24 @@ export function renderLayout(_panels: Panels, fieldsVisible: Record<AnalysisFiel
     buildToolbar() +
     '<div class="workspace">' +
     '<div class="work-main"><div id="midi-banner"></div>' +
-    `<main id="grid" class="grid" aria-label="${t('a11y.panels')}">${MODULE_IDS.map(id => moduleFrame(id, fieldsVisible)).join('')}</main>` +
+    `<main id="dock" aria-label="${t('a11y.panels')}"></main>` +
     '</div></div>' +
     buildTabbar() +
     `<div class="menu-store">${buildMenus()}</div>` +
+    `<div id="panel-store" hidden>${MODULE_IDS.map(id => modulePanel(id, fieldsVisible)).join('')}</div>` +
     buildSettings()
-  applyGrid()
-  wireGrid()
+  for (const id of MODULE_IDS) registerPanelRoot($(`mod-${id}`))
+  mountPanels($('dock'))
+  renderLayoutMenu()
+  onLayoutChange(renderLayoutMenu)
   wireLayoutMenu()
   wirePanelMenus()
   watchFittedDiagrams()
-  watchFittedPanels()
 }
 
 /** The Strings menu's Controls item flips its flag, persists it and re-applies visibility. */
 export function wirePanelToggles(panels: Panels) {
-  document.querySelectorAll<HTMLButtonElement>('.menu-item[data-panel]').forEach(btn => {
+  queryAll<HTMLButtonElement>('.menu-item[data-panel]').forEach(btn => {
     btn.addEventListener('click', () => {
       const panel = btn.dataset.panel as keyof Panels
       panels[panel] = !panels[panel]
@@ -136,43 +79,77 @@ export function wirePanelToggles(panels: Panels) {
 
 export function applyPanelVisibility(panels: Panels) {
   setGuitarControlsVisible(panels.guitarControls)
-  document.getElementById('guitar-container')?.classList.toggle('strings-bare', !panels.guitarControls)
-  document.querySelector('.menu-item[data-panel="guitarControls"]')?.setAttribute('aria-pressed', String(panels.guitarControls))
+  byId('guitar-container')?.classList.toggle('strings-bare', !panels.guitarControls)
+  queryAll('.menu-item[data-panel="guitarControls"]')[0]?.setAttribute('aria-pressed', String(panels.guitarControls))
 }
 
-/** Opens and closes the ⋯ menus of the panels: one at a time; a click outside or Esc closes it. */
+/**
+ * Opens and closes the ⋯ menus of the panels: one at a time; a click outside or Esc closes it. A menu
+ * goes over the page (a popover), under its button: the panel would cut it. A panel with no options of
+ * its own opens the dock's menu.
+ */
 function wirePanelMenus() {
   let open: { btn: HTMLElement, menu: HTMLElement } | null = null
   const close = (focus = false) => {
     if (!open) return
-    open.menu.hidden = true
-    open.btn.setAttribute('aria-expanded', 'false')
-    open.btn.closest('.module')?.classList.remove('module-menu-open')
-    // Back to the panel's header: ⋯ is out of the tab order
-    if (focus) open.btn.closest('.module')?.querySelector<HTMLElement>('.module-header')?.focus()
+    const { btn, menu } = open
     open = null
+    menu.hidden = true
+    if (menu.isConnected) menu.hidePopover?.()
+    btn.setAttribute('aria-expanded', 'false')
+    btn.closest('.tsl-group')?.classList.remove('module-menu-open')
+    if (focus) btn.focus()
   }
-  document.addEventListener('click', e => {
-    const target = e.target as HTMLElement
-    const btn = target.closest<HTMLElement>('.module-more')
-    if (btn) {
-      const was = open?.btn === btn
-      close()
-      if (was) return
-      const menu = $(`menu-${btn.dataset.menu}`)
-      menu.hidden = false
-      btn.setAttribute('aria-expanded', 'true')
-      btn.closest('.module')?.classList.add('module-menu-open')
-      open = { btn, menu }
-      // Opened from the keyboard (Enter on the header: a click with no pointer, detail 0), the
-      // focus goes to its first option
-      if ((e as MouseEvent).detail === 0) menu.querySelector<HTMLElement>('button, input, select')?.focus()
-      return
-    }
-    // composedPath: a menu that redraws its items on the click no longer contains the target
-    if (open && !e.composedPath().includes(open.menu)) close()
+  const place = () => {
+    if (!open) return
+    const { btn, menu } = open
+    const win = btn.ownerDocument.defaultView!
+    const r = btn.getBoundingClientRect(), z = zoom()
+    menu.style.maxHeight = `${(win.innerHeight - 16) / z}px`
+    const m = menu.getBoundingClientRect()
+    const below = r.bottom + 4
+    menu.style.left = `${Math.max(8, Math.min(r.right - m.width, win.innerWidth - m.width - 8)) / z}px`
+    menu.style.top = `${Math.max(8, Math.min(below, win.innerHeight - m.height - 8)) / z}px`
+  }
+  forEachDocument(doc => {
+    doc.addEventListener('click', e => {
+      const target = e.target as HTMLElement
+      const hide = target.closest<HTMLElement>('[data-close]')
+      if (hide) { showModule(hide.dataset.close as ModuleId, false); return }
+      const btn = target.closest<HTMLElement>('.module-more')
+      if (btn) {
+        const was = open?.btn === btn
+        close()
+        if (was) return
+        const id = btn.dataset.menu as ModuleId
+        const menu = byId(`menu-${id}`)
+        if (!menu) { openPanelMenu(btn, id); return }
+        menu.hidden = false
+        menu.showPopover?.()
+        btn.setAttribute('aria-expanded', 'true')
+        btn.closest('.tsl-group')?.classList.add('module-menu-open')
+        open = { btn, menu }
+        place()
+        // Opened from the keyboard (a click with no pointer, detail 0), the focus goes to its first option
+        if ((e as MouseEvent).detail === 0) menu.querySelector<HTMLElement>('button, input, select')?.focus()
+        return
+      }
+      const move = target.closest<HTMLElement>('[data-panel-move]')
+      if (move && open) {
+        const { btn } = open
+        close()
+        openPanelMenu(btn, move.dataset.panelMove as ModuleId)
+        return
+      }
+      // composedPath: a menu that redraws its items on the click no longer contains the target
+      if (open && !e.composedPath().includes(open.menu)) close()
+    })
+    doc.addEventListener('keydown', e => { if (e.key === 'Escape' && open) { e.stopPropagation(); close(true) } }, true)
+    // A menu that grows with an option, or the page moving under it
+    doc.addEventListener('scroll', e => { if (open && !open.menu.contains(e.target as Node)) place() }, true)
+    doc.defaultView?.addEventListener('resize', place)
   })
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && open) { e.stopPropagation(); close(true) } }, true)
+  onLayoutChange(() => { if (open && !open.btn.isConnected) close() })
 }
 
 // The bar: the key, a field for a chord or an order, two statuses (what comes in, with the
@@ -329,7 +306,9 @@ const heading = (text: string) => `<div class="menu-heading">${escapeHtml(text)}
 function panelMenu(id: ModuleId, fieldsVisible: Record<AnalysisFieldKey, boolean>): string {
   const own = ownMenu(id, fieldsVisible)
   const prefs = prefMenuHtml(id)
-  return own && prefs ? `${own}<div class="menu-sep"></div>${prefs}` : own || prefs
+  const options = own && prefs ? `${own}<div class="menu-sep"></div>${prefs}` : own || prefs
+  return options && `${options}<div class="menu-sep"></div>
+    <button type="button" class="menu-item menu-action" data-panel-move="${id}" title="${escapeHtml(t('menu.move.title'))}"><span class="menu-label">${t('menu.move')}</span></button>`
 }
 
 // The diagrams that save to a file: in their own ⋯ menu, as SVG or PNG on a transparent ground
@@ -438,157 +417,14 @@ function moduleBody(id: ModuleId): string {
   }
 }
 
-// The header is a button for a screen reader: Firefox names no generic header by its label and
-// reads ⋯ and × inside it instead. The mouse's "drag to move" tooltip is on the title, which
-// fills the header: on the header itself a screen reader would read it after the keys
-function moduleFrame(id: ModuleId, fieldsVisible: Record<AnalysisFieldKey, boolean>): string {
+/** A panel's content: its ⋯ menu, closed, and its body. The header is the dock's (ui/dock.ts). */
+function modulePanel(id: ModuleId, fieldsVisible: Record<AnalysisFieldKey, boolean>): string {
   const menu = panelMenu(id, fieldsVisible)
   return `
-    <section id="mod-${id}" class="module module-${id}" data-module="${id}" aria-labelledby="mod-${id}-title">
-      <header class="module-header" role="button"${menu ? ' aria-haspopup="true"' : ''} tabindex="0" aria-label="${t(menu ? 'a11y.panelKeys' : 'a11y.panelKeysNoMenu', { name: t(`module.${id}`) })}">
-        <span class="module-title" id="mod-${id}-title" title="${t('module.drag')}">${t(`module.${id}`)}</span>
-        ${menu ? `<button class="module-more" data-menu="${id}" title="${t('menu.options')}" aria-haspopup="true" aria-expanded="false" aria-controls="menu-${id}" tabindex="-1">${ICONS.more}</button>` : ''}
-        <button class="module-close" data-close="${id}" title="${t('module.hide')}" tabindex="-1">×</button>
-      </header>
-      ${menu ? `<div id="menu-${id}" class="module-menu" role="group" aria-label="${t('menu.optionsOf', { name: t(`module.${id}`) })}" hidden>${menu}</div>` : ''}
+    <div id="mod-${id}" class="module module-${id}" data-module="${id}">
+      ${menu ? `<div id="menu-${id}" class="module-menu" popover="manual" role="group" aria-label="${t('menu.optionsOf', { name: t(`module.${id}`) })}" hidden>${menu}</div>` : ''}
       <div class="module-body">${moduleBody(id)}</div>
-      <div class="module-resize" title="${t('module.resize')}"></div>
-    </section>`
-}
-
-const byPosition = (a: Cell, b: Cell) => a.y - b.y || a.x - b.x
-
-// Text and list panels take the height of their content, at most their size in the layout;
-// diagrams, the player and the metronome keep their size. Rows measured, by panel.
-const FITTED: readonly ModuleId[] = ['key', 'explain', 'history', 'song', 'tuner', 'progressions', 'ear', 'next']
-let contentRows: Record<string, number> = {}
-let dragging = false
-
-/**
- * The grid as drawn: fitted to content, except while a panel is dragged or the layout presented,
- * and on a phone, where the panels keep their rows (styles.css says why).
- */
-function shownGrid(): Grid {
-  if (dragging || document.body.classList.contains('presenting') || narrow()) return grid
-  return medium() ? twoColumns(grid) : fitGrid(grid, contentRows)
-}
-
-/** Draws the layout again, as after presentation starts or ends. */
-export function refreshLayout() { applyGrid() }
-
-/** Puts each panel in its cells; on a narrow screen they stack in the same order. */
-function applyGrid() {
-  $('grid').classList.toggle('grid-2', medium())
-  const shown = shownGrid()
-  const order = [...shown].sort(byPosition).map(c => c.id)
-  for (const id of MODULE_IDS) {
-    const el = document.getElementById(`mod-${id}`)
-    if (!el) continue
-    const c = shown.find(cell => cell.id === id)
-    el.classList.toggle('module-hidden', !c)
-    if (!c) continue
-    el.style.gridColumn = `${c.x + 1} / span ${c.w}`
-    el.style.gridRow = `${c.y + 1} / span ${c.h}`
-    el.style.order = String(order.indexOf(id))
-    el.style.setProperty('--h', String(c.h))
-  }
-  renderLayoutMenu()
-}
-
-// ─── Moving and resizing ─────────────────────────────────────────────────────
-
-const narrow = () => matchMedia('(max-width: 720px)').matches
-// A tablet upright, 721 to 1000 px: two columns in layout order (twoColumns in layout/grid.ts). Not
-// while presenting, which draws the layout as it is
-const MEDIUM = '(min-width: 721px) and (max-width: 1000px)'
-const medium = () => matchMedia(MEDIUM).matches && !document.body.classList.contains('presenting')
-// Where panels are not moved or resized by hand: the layout is drawn another way
-const arranged = () => narrow() || medium()
-
-function wireGrid() {
-  const gridEl = $('grid')
-  // A focused header, the panel's one tab stop: Enter or Space opens its ⋯ menu, Delete hides it,
-  // arrows move it a cell, Shift + arrows resize it. ⋯ and × stay out of the tab order
-  gridEl.addEventListener('keydown', e => {
-    const header = e.target as HTMLElement
-    if (!header.classList?.contains('module-header')) return
-    const id = header.closest<HTMLElement>('.module')!.dataset.module as ModuleId
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault()
-      header.querySelector<HTMLElement>('.module-more')?.click()
-      return
-    }
-    if (e.key === 'Delete') {
-      e.preventDefault()
-      // The focus goes on to the next panel shown, or the one before when it was the last
-      const headers = [...gridEl.querySelectorAll<HTMLElement>('.module:not(.module-hidden) .module-header')]
-        .sort((a, b) => Number(a.closest<HTMLElement>('.module')!.style.order) - Number(b.closest<HTMLElement>('.module')!.style.order))
-      const i = headers.indexOf(header)
-      showModule(id, false)
-      ;(headers[i + 1] ?? headers[i - 1])?.focus()
-      return
-    }
-    if (!e.key.startsWith('Arrow') || arranged()) return
-    const cell = grid.find(c => c.id === id)
-    if (!cell) return
-    e.preventDefault()
-    const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
-    const dy = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0
-    const next = e.shiftKey ? { ...cell, w: cell.w + dx, h: cell.h + dy } : { ...cell, x: cell.x + dx, y: cell.y + dy }
-    setGrid(placeCell(grid, next), true)
-    const now = grid.find(c => c.id === id)!
-    announce(t('a11y.moved', { name: t(`module.${id}`), x: now.x + 1, y: now.y + 1, w: now.w, h: now.h }), 0)
-  })
-  gridEl.addEventListener('click', e => {
-    const close = (e.target as HTMLElement).closest<HTMLElement>('[data-close]')
-    if (close) showModule(close.dataset.close as ModuleId, false)
-  })
-  gridEl.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || arranged() || document.body.classList.contains('presenting')) return
-    const target = e.target as HTMLElement
-    const resize = target.closest('.module-resize')
-    const header = target.closest('.module-header')
-    if (!resize && (!header || target.closest('button, select, input'))) return
-    const el = target.closest<HTMLElement>('.module')!
-    const start = grid.find(c => c.id === el.dataset.module)
-    if (!start) return
-    e.preventDefault()
-    const handle = (resize ?? header) as HTMLElement
-    handle.setPointerCapture(e.pointerId)
-    const cs = getComputedStyle(gridEl)
-    const gap = parseFloat(cs.columnGap) || 0
-    const inner = gridEl.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
-    const stepX = (inner - gap * (COLS - 1)) / COLS + gap
-    const stepY = (parseFloat(cs.gridAutoRows) || 30) + (parseFloat(cs.rowGap) || 0)
-    const base = grid
-    let last = `${start.x},${start.y},${start.w},${start.h}`
-    el.classList.add('module-moving')
-    const move = (ev: PointerEvent) => {
-      const dx = Math.round((ev.clientX - e.clientX) / stepX)
-      const dy = Math.round((ev.clientY - e.clientY) / stepY)
-      const cell = resize ? { ...start, w: start.w + dx, h: start.h + dy } : { ...start, x: start.x + dx, y: start.y + dy }
-      const sig = `${cell.x},${cell.y},${cell.w},${cell.h}`
-      if (sig === last) return
-      last = sig
-      // Once it moves, the layout is drawn at its own sizes, the ones being arranged
-      dragging = true
-      setGrid(placeCell(base, cell), false)
-    }
-    const up = () => {
-      handle.removeEventListener('pointermove', move)
-      handle.removeEventListener('pointerup', up)
-      handle.removeEventListener('pointercancel', up)
-      el.classList.remove('module-moving')
-      if (dragging) {
-        dragging = false
-        applyGrid()
-        save('layout', grid)
-      }
-    }
-    handle.addEventListener('pointermove', move)
-    handle.addEventListener('pointerup', up)
-    handle.addEventListener('pointercancel', up)
-  })
+    </div>`
 }
 
 // Diagrams fill their panel: each SVG drawn into a .fit container scales to it.
@@ -599,7 +435,7 @@ function watchFittedDiagrams() {
     const svgs = el.id === 'guitar-container' ? el.querySelectorAll('.strings-drawing svg') : el.querySelectorAll(':scope > svg')
     svgs.forEach(svg => fitSvg(svg as SVGSVGElement, el.id === 'staff-container'))
   }
-  const containers = [...document.querySelectorAll<HTMLElement>('.fit, #guitar-container')]
+  const containers = queryAll('.fit, #guitar-container')
   const observer = new MutationObserver(records => {
     const touched = new Set(records.map(r => (r.target as HTMLElement).closest<HTMLElement>('.fit, #guitar-container')))
     touched.forEach(el => el && fitAll(el))
@@ -607,75 +443,33 @@ function watchFittedDiagrams() {
   containers.forEach(el => observer.observe(el, { childList: true, subtree: true }))
 }
 
-/** Rows each fitted panel needs for its header and all its content, at the grid's row height. */
-function measureContentRows(): Record<string, number> {
-  const cs = getComputedStyle($('grid'))
-  const row = parseFloat(cs.gridAutoRows) || 30
-  const gap = parseFloat(cs.rowGap) || 0
-  const out: Record<string, number> = {}
-  for (const id of FITTED) {
-    const el = document.getElementById(`mod-${id}`)
-    if (!el || el.classList.contains('module-hidden')) continue
-    const body = el.querySelector<HTMLElement>('.module-body')!
-    const bs = getComputedStyle(body)
-    const kids = [...body.children] as HTMLElement[]
-    // scrollHeight: a child that scrolls (Explanation) is as tall as the body, its content is not
-    const content = kids.reduce((s, k) => s + k.scrollHeight, 0) + (parseFloat(bs.rowGap) || 0) * Math.max(0, kids.length - 1)
-    const px = el.querySelector<HTMLElement>('.module-header')!.offsetHeight + parseFloat(bs.paddingTop) + parseFloat(bs.paddingBottom) + content
-    out[id] = (px + gap) / (row + gap)
-  }
-  return out
-}
-
-// Content changes (a chord, a key chosen, the song filled) and width changes redraw the layout
-// when a fitted panel needs other rows; once drawn, the same rows come back and it stops.
-function watchFittedPanels() {
-  let queued = false
-  const refit = () => {
-    queued = false
-    if (dragging || document.body.classList.contains('presenting')) return
-    const before = fitGrid(grid, contentRows)
-    contentRows = measureContentRows()
-    const after = fitGrid(grid, contentRows)
-    if (after.some((c, i) => c.y !== before[i]?.y || c.h !== before[i]?.h) || after.length !== before.length) applyGrid()
-  }
-  // A timer, not a frame: a page out of sight gets no frames and would keep the old rows
-  const schedule = () => { if (!queued) { queued = true; setTimeout(refit) } }
-  const mutations = new MutationObserver(schedule)
-  const sizes = new ResizeObserver(schedule)
-  for (const id of FITTED) {
-    const body = document.querySelector<HTMLElement>(`#mod-${id} .module-body`)
-    if (!body) continue
-    mutations.observe(body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden', 'style'] })
-    sizes.observe(body)
-  }
-  onLayoutChange(schedule)
-  // Into or out of a phone's width: fitted on one side, the layout's rows on the other
-  matchMedia('(max-width: 720px)').addEventListener('change', () => applyGrid())
-  matchMedia(MEDIUM).addEventListener('change', () => applyGrid())
-  schedule()
-}
-
 // ─── Layout menu ─────────────────────────────────────────────────────────────
 
 function renderLayoutMenu() {
   const menu = document.getElementById('layout-menu')
   if (!menu) return
-  const names = Object.keys(savedLayouts).sort((a, b) => a.localeCompare(b))
+  const on = (id: string) => ` aria-pressed="${id === activeLayout()}"${id === activeLayout() ? ' class="ctrl-btn active-mode"' : ' class="ctrl-btn"'}`
+  // Drawn again after each change: the box or the button in use keeps the focus
+  const f = document.activeElement as HTMLElement | null
+  const held = f && menu.contains(f) ? ['preset', 'saved', 'module', 'layoutDo'].flatMap(k => f.dataset[k] ? [`[data-${k.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`)}="${CSS.escape(f.dataset[k]!)}"]`] : [])[0] : undefined
   menu.innerHTML = `
     <div class="view-menu-title">${t('layout.presets')}</div>
     <div class="layout-presets">
-      ${PRESET_IDS.map(p => `<button class="ctrl-btn" data-preset="${p}" title="${t(`layout.preset.${p}.title`)}">${t(`layout.preset.${p}`)}</button>`).join('')}
+      ${PRESET_IDS.map(p => `<button${on(p)} data-preset="${p}" title="${t(`layout.preset.${p}.title`)}">${t(`layout.preset.${p}`)}</button>`).join('')}
     </div>
-    ${names.length ? `<div class="view-menu-title">${t('layout.saved')}</div>` : ''}
-    ${names.map(n => `
+    ${savedLayouts().length ? `<div class="view-menu-title">${t('layout.saved')}</div>` : ''}
+    ${savedLayouts().map(l => `
       <div class="layout-saved-row">
-        <button class="ctrl-btn" data-saved="${escapeHtml(n)}">${escapeHtml(n)}</button>
-        <button class="ctrl-btn" data-delete="${escapeHtml(n)}" title="${t('layout.delete')}">×</button>
+        <button${on(l.id)} data-saved="${escapeHtml(l.name)}" data-layout-id="${escapeHtml(l.id)}">${escapeHtml(l.name)}</button>
+        <button class="ctrl-btn" data-delete="${escapeHtml(l.name)}" data-layout-id="${escapeHtml(l.id)}" title="${t('layout.delete')}">×</button>
       </div>`).join('')}
     <div class="layout-save-row">
       <input id="layout-name" class="ctrl-select" placeholder="${t('layout.name')}" maxlength="40">
       <button id="layout-save" class="ctrl-btn">${t('layout.save')}</button>
+    </div>
+    <div class="layout-save-row">
+      <button class="ctrl-btn" data-layout-do="reset" title="${t('layout.reset.title')}"${canResetLayout() ? '' : ' disabled'}>${t('layout.reset')}</button>
+      <button class="ctrl-btn" data-layout-do="more" title="${t('layout.more.title')}" aria-haspopup="menu">${t('layout.more')}</button>
     </div>
     <div class="view-menu-title">${t('layout.panels')}</div>
     ${MODULE_GROUPS.map(g => `
@@ -685,6 +479,7 @@ function renderLayoutMenu() {
         <label class="layout-module"><input type="checkbox" data-module="${id}"${isModuleShown(id) ? ' checked' : ''}> ${t(`module.${id}`)}</label>`).join('')}
     </div>`).join('')}
     <div class="view-menu-hint">${t('layout.hint')}</div>`
+  if (held) menu.querySelector<HTMLElement>(held)?.focus()
 }
 
 function wireLayoutMenu() {
@@ -693,22 +488,24 @@ function wireLayoutMenu() {
   menu.addEventListener('click', e => {
     e.stopPropagation()
     const el = e.target as HTMLElement
-    const preset = el.closest<HTMLElement>('[data-preset]')?.dataset.preset as PresetId | undefined
-    const saved = el.closest<HTMLElement>('[data-saved]')?.dataset.saved
-    const del = el.closest<HTMLElement>('[data-delete]')?.dataset.delete
-    if (preset) applyPreset(preset)
-    else if (saved !== undefined && savedLayouts[saved]) setGrid(savedLayouts[saved].map(c => ({ ...c })))
-    else if (del !== undefined) {
-      const was = savedLayouts[del]
-      storeLayout(del, null)
-      if (was) showUndo(t('layout.deleted', { name: del }), () => storeLayout(del, was))
-    }
+    const preset = el.closest<HTMLElement>('[data-preset]')?.dataset.preset
+    const saved = el.closest<HTMLElement>('[data-saved]')?.dataset.layoutId
+    const del = el.closest<HTMLElement>('[data-delete]')
+    const act = el.closest<HTMLElement>('[data-layout-do]')?.dataset.layoutDo
+    if (preset) openLayout(preset)
+    else if (saved) openLayout(saved)
+    else if (del) showUndo(t('layout.deleted', { name: del.dataset.delete! }), deleteLayout(del.dataset.layoutId!))
+    else if (act === 'reset') resetLayout()
+    else if (act === 'more') openLayoutMenu(menu.querySelector<HTMLElement>('[data-layout-do="more"]')!)
     else if (el.id === 'layout-save') saveCurrentAs()
   })
   menu.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.target as HTMLElement).id === 'layout-name') saveCurrentAs() })
   menu.addEventListener('change', e => {
     const box = (e.target as HTMLElement).closest<HTMLInputElement>('input[data-module]')
-    if (box) showModule(box.dataset.module as ModuleId, box.checked)
+    if (!box) return
+    const id = box.dataset.module as ModuleId
+    showModule(id, box.checked)
+    box.checked = isModuleShown(id)   // a locked layout takes no change
   })
 }
 
@@ -716,8 +513,9 @@ function wireLayoutMenu() {
 export function layoutCommands(): Command[] {
   const hint = t('layout.presets')
   return [
-    ...PRESET_IDS.map(p => ({ label: t('cmd.layout', { name: t(`layout.preset.${p}`) }), hint, run: () => applyPreset(p) })),
-    ...Object.keys(savedLayouts).map(n => ({ label: t('cmd.layout', { name: n }), hint, run: () => setGrid(savedLayouts[n].map(c => ({ ...c }))) })),
+    ...PRESET_IDS.map(p => ({ label: t('cmd.layout', { name: t(`layout.preset.${p}`) }), hint, run: () => openLayout(p) })),
+    ...savedLayouts().map(l => ({ label: t('cmd.layout', { name: l.name }), hint, run: () => openLayout(l.id) })),
+    ...(canResetLayout() ? [{ label: t('layout.reset'), hint, run: resetLayout }] : []),
     ...MODULE_IDS.map(id => {
       const shown = isModuleShown(id)
       const name = t(`module.${id}`)
@@ -728,11 +526,11 @@ export function layoutCommands(): Command[] {
 
 /** The options in the ⋯ menus of the panels shown, as orders: each presses its item. */
 export function panelMenuCommands(): Command[] {
-  return grid.flatMap(({ id }) => {
-    const menu = document.getElementById(`menu-${id}`)
+  return shownModules().flatMap(id => {
+    const menu = byId(`menu-${id}`)
     if (!menu) return []
-    const panel = t(`module.${id as ModuleId}`)
-    return [...menu.querySelectorAll<HTMLElement>('.menu-item, .menu-step, .menu-chip')].map(el => {
+    const panel = t(`module.${id}`)
+    return [...menu.querySelectorAll<HTMLElement>('.menu-item:not([data-panel-move]), .menu-step, .menu-chip')].map(el => {
       const text = el.classList.contains('menu-step') ? `${t('menu.size')} ${el.textContent}` : el.dataset.label ?? (el.querySelector('.menu-label') ?? el).textContent ?? ''
       return { label: `${panel}: ${text.trim()}`, hint: el.getAttribute('aria-pressed') === 'true' ? t('cmd.on') : t('cmd.menu'), run: () => el.click() }
     })
@@ -743,16 +541,8 @@ function saveCurrentAs() {
   const input = document.getElementById('layout-name') as HTMLInputElement | null
   const name = input?.value.trim()
   if (!name) { input?.classList.add('invalid'); return }
-  const was = savedLayouts[name]
   dismissUndo()   // an Undo still on offer would write over what is saved now
-  storeLayout(name, grid.map(c => ({ ...c })))
-  if (was) showUndo(t('layout.replaced', { name }), () => storeLayout(name, was))
-}
-
-/** Saves a layout under a name, or takes it out (null). */
-function storeLayout(name: string, layout: Grid | null) {
-  if (layout) savedLayouts[name] = layout
-  else delete savedLayouts[name]
-  save('layouts', savedLayouts)
-  renderLayoutMenu()
+  const done = saveLayoutAs(name)
+  if (!done) { input!.classList.add('invalid'); return }
+  if (done.undo) showUndo(t('layout.replaced', { name }), done.undo)
 }

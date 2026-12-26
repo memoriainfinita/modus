@@ -65,7 +65,6 @@ function onKey(e: KeyboardEvent) {
 function visibleTarget(selector: string | null): HTMLElement | null {
   if (!selector) return null
   return [...document.querySelectorAll<HTMLElement>(selector)].find(el => {
-    if (el.closest('.module-hidden')) return false
     const r = el.getBoundingClientRect()
     return r.width && r.height
   }) ?? null

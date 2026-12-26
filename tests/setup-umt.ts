@@ -12,6 +12,9 @@ const umtPath = require.resolve('umt/iife')   // the IIFE build, exported as ./i
 // a DOM environment nothing else puts UMT on the global object, so the bundle does.
 ;(0, eval)(readFileSync(umtPath, 'utf8') + '\n;globalThis.UMT = UMT')
 
+// tessellae as the page loads it: its core works without a DOM
+;(0, eval)(readFileSync('vendor/tessellae.js', 'utf8') + '\n;globalThis.tessellae = tessellae')
+
 // Without a DOM, Node's own navigator says the system's language (Spanish on this machine);
 // the tests read English, as jsdom's navigator says. The Spanish tests switch on their own.
 if (typeof document === 'undefined') {

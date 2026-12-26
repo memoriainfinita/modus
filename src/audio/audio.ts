@@ -1,3 +1,4 @@
+import { forEachDocument } from '../ui/windows'
 import { noteNameToMidi } from '../theory/notes'
 import { getPref } from '../settings/prefs'
 import { chordNoteNames } from '../theory/chord'
@@ -130,9 +131,14 @@ export function unlockAudioOnAnyGesture() {
     if (audioCtx!.state === 'running') stop()
     else audioCtx!.resume().then(() => { if (audioCtx!.state === 'running') stop() })
   }
-  const stop = () => { for (const e of GESTURE_EVENTS) document.removeEventListener(e, onGesture, true) }
+  const docs: Document[] = []
+  const stop = () => { for (const d of docs.splice(0)) for (const e of GESTURE_EVENTS) d.removeEventListener(e, onGesture, true) }
   // Capture phase: the gesture resumes the context before the key or click plays a note
-  for (const e of GESTURE_EVENTS) document.addEventListener(e, onGesture, true)
+  forEachDocument(d => {
+    if (audioCtx?.state === 'running') return
+    docs.push(d)
+    for (const e of GESTURE_EVENTS) d.addEventListener(e, onGesture, true)
+  })
 }
 
 export function setInstrument(name: string) {

@@ -83,8 +83,28 @@ const litKeys = () => page.locator('#piano-container rect[data-note]').evaluateA
   const plain = ['white', 'black'].map(n => getComputedStyle(document.documentElement).getPropertyValue(`--piano-${n}`).trim())
   return rs.filter(r => !plain.includes(r.getAttribute('fill'))).map(r => r.dataset.note)
 })
+// A panel on the dock: its widget, with the header, and the ⋯ of that header
+const widget = id => `.tsl-group[data-panel="${id}"]`
+const more = id => `.module-more[data-menu="${id}"]`
+const handle = id => `${widget(id)} .tsl-widget-handle`
+// The contents of the panels shown
+const SHOWN = '.tsl-group[data-panel]:not([data-tsl-gone]) .module'
+// The board of the layout in use, as stored: what is shown, each with its cell
+const storedCells = () => page.evaluate(() => {
+  const doc = JSON.parse(localStorage.getItem('dock') ?? 'null')
+  const l = doc?.layouts[doc.byWidth.all]
+  const board = l && Object.values(l.nodes).find(n => n.kind === 'grid')
+  return board ? board.children.flatMap((g, i) => { const p = l.nodes[l.nodes[g].children[0]]; const c = board.cells[i]; return p.hidden ? [] : [{ id: p.instance, x: c.col, y: c.row, w: c.cols, h: c.rows }] }) : []
+})
+// A ready-made layout from the ▦ menu, as it came
+async function preset(id, outside = [5, 990]) {
+  await page.click('#btn-layout')
+  await page.click(`#layout-menu [data-preset="${id}"]`)
+  if (await page.locator('#layout-menu [data-layout-do="reset"]').isEnabled()) await page.click('#layout-menu [data-layout-do="reset"]')
+  await page.mouse.click(...outside)
+}
 const option = async (panel, sel) => {
-  await page.click(`#mod-${panel} .module-more`)
+  await page.click(more(panel))
   await page.click(sel)
   await page.keyboard.press('Escape')
 }
@@ -157,7 +177,7 @@ await check('a page loads at its top, not scrolled down to the song (desktop and
     await p.goto(URL_)
     await p.waitForFunction(() => window.UMT && window.Notae)
     await p.waitForTimeout(800)
-    at.push(await p.evaluate(() => window.scrollY))
+    at.push(await p.evaluate(() => window.scrollY + document.querySelector('.tsl-board').scrollTop))
     await context.close()
   }
   assert(at.every(y => y === 0), `scrolled to: ${at}`)
@@ -239,7 +259,7 @@ await check('harmonic rhythm: two chords of 1.5 s each, a change every 1.5 s und
 })
 
 await check('Next (Study layout): A7 in C Major resolves to Dm7; a click plays it and shows it after A7', async () => {
-  await page.click('#btn-layout'); await page.click('#layout-menu [data-preset="study"]'); await page.mouse.click(5, 990)
+  await preset('study')
   await play([57, 61, 64, 67])
   const next = await text('#next-container')
   assert(next.includes('V7/ii') && next.includes('Dm7'), `next: ${next}`)
@@ -257,7 +277,7 @@ await check('Next (Study layout): A7 in C Major resolves to Dm7; a click plays i
   await page.click('#next-container .next-subs .key-chord[data-chord="Fmaj7"]')
   const alts = await page.locator('#next-container .next-list:not(.next-subs) .next-alt').allTextContents()
   assert(alts.length > 0, 'borrowings offered after Fmaj7')
-  await page.click('#btn-layout'); await page.click('#layout-menu [data-preset="standard"]'); await page.mouse.click(5, 990)
+  await preset('standard')
 })
 
 await check('piano keys carry data-note', async () => {
@@ -558,16 +578,18 @@ await check('keyboard and screen reader: circle, buttons, panels and chips work 
   await page.keyboard.press(' ')
   assert((await page.getAttribute('#btn-hold', 'class')).includes('active'), 'Space did not press Hold')
   await mode('normal')
-  // Panels: arrows move, Shift + arrows resize
-  const before = await page.evaluate(() => JSON.parse(localStorage.getItem('layout') ?? 'null')?.find(c => c.id === 'staff') ?? null)
-  await page.focus('#mod-staff .module-header')
+  // Panels: the handle pressed, arrows move and Shift + arrows resize; what it says follows
+  await page.focus(handle('staff'))
+  await page.keyboard.press('Enter')
+  const said = await page.getAttribute(handle('staff'), 'aria-description')
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Shift+ArrowDown')
-  const after = await page.evaluate(() => JSON.parse(localStorage.getItem('layout')).find(c => c.id === 'staff'))
-  assert(after.x === (before?.x ?? 0) + 1 && after.h === (before?.h ?? 11) + 1, `moved: ${JSON.stringify(before)} → ${JSON.stringify(after)}`)
-  await page.waitForFunction(() => document.getElementById('sr-live')?.textContent?.startsWith('Staff: column'), null, { timeout: 2000 })
-    .catch(async () => { throw new Error(`announced: ${await page.textContent('#sr-live')}`) })
-  await page.click('#btn-layout'); await page.click('#layout-menu [data-preset="standard"]'); await page.mouse.click(5, 990)
+  await page.keyboard.press('Enter')
+  const after = (await storedCells()).find(c => c.id === 'staff')
+  assert(after?.x === 1 && after.h === 12, `moved: ${JSON.stringify(after)}`)
+  const now = await page.getAttribute(handle('staff'), 'aria-description')
+  assert(now !== said && /^column 2, row \d+, 3 by 12$/.test(now), `the handle says: ${said} → ${now}`)
+  await preset('standard')
   // History chips: Enter shows the chord
   await page.focus('#mod-history .history-chip')
   await page.keyboard.press('Enter')
@@ -811,7 +833,7 @@ await check('isomorphic panel: G7 in C lit in the dominant\'s colour with its sh
 })
 
 await check('layout window: a whole other layout that follows this one, on the chroma background, writing nothing', async () => {
-  const layoutBefore = await page.evaluate(() => localStorage.getItem('layout'))
+  const layoutBefore = await page.evaluate(() => localStorage.getItem('dock'))
   await page.click('#btn-views')
   const listed = await page.locator('#window-list [data-window]').evaluateAll(es => es.map(e => e.dataset.window))
   assert(listed.slice(0, 5).join() === 'standard,study,class,transcription,recording', `listed: ${listed}`)
@@ -821,10 +843,10 @@ await check('layout window: a whole other layout that follows this one, on the c
   await win.waitForFunction(() => window.UMT && document.body.classList.contains('layout-window'))
   assert(await win.title() === 'Modus window: Class', `title: ${await win.title()}`)
   assert(await win.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(255, 0, 255)', 'background')
-  assert(!(await win.locator('#z1-toolbar').isVisible()) && !(await win.locator('.module-header').first().isVisible()), 'controls shown')
+  assert(!(await win.locator('#z1-toolbar').isVisible()) && !(await win.locator('.tsl-header').first().isVisible()), 'controls shown')
   // Class shows the history under the chord; Standard does not: the window has its own layout
   assert(await win.locator('#mod-history').isVisible(), 'not the Class layout')
-  const panelBg = await win.locator('#mod-chord').evaluate(e => getComputedStyle(e).backgroundColor)
+  const panelBg = await win.locator('.tsl-group[data-panel="chord"]').evaluate(e => getComputedStyle(e).backgroundColor)
   assert(panelBg === 'rgba(0, 0, 0, 0)', `clear panels: ${panelBg}`)
   for (const chord of [[60, 64, 67], [57, 60, 64], [65, 69, 72]]) { await play(chord, 700); await off(chord); await page.waitForTimeout(150) }
   await play([67, 71, 74, 77], 700)
@@ -834,13 +856,13 @@ await check('layout window: a whole other layout that follows this one, on the c
   const chips = async p => p.locator('#zone2-content .history-chip').count()
   assert(await chips(win) === await chips(page) && await chips(win) > 0, `history ${await chips(win)} / ${await chips(page)}`)
   await win.close()
-  assert(await page.evaluate(() => localStorage.getItem('layout')) === layoutBefore, 'the window changed the stored layout')
+  assert(await page.evaluate(() => localStorage.getItem('dock')) === layoutBefore, 'the window changed the stored layout')
   await page.click('#btn-views'); await page.click('#view-menu [data-window-panels="solid"]'); await page.mouse.click(5, 990)
 })
 
 await check('export: the staff as SVG and the circle as PNG, from their own menus', async () => {
   const save = async (target, format) => {
-    await page.click(`#mod-${target} .module-more`)
+    await page.click(more(target))
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click(`#menu-${target} [data-export="${target}"][data-format="${format}"]`)])
     await page.keyboard.press('Escape')
     const chunks = []
@@ -1058,35 +1080,116 @@ await check('strings panel: a ukulele has four strings and plays C as 0003', asy
   await page.keyboard.press('Escape')
 })
 
-// Where a panel sits: its grid column and row, as the page applies them
-const cell = id => page.evaluate(id => {
-  const el = document.getElementById(`mod-${id}`)
-  if (el.classList.contains('module-hidden')) return null
-  return { col: el.style.gridColumn, row: el.style.gridRow }
-}, id)
+// Where a panel sits on the board, as drawn; null when it is not shown
+const cell = id => page.evaluate(sel => {
+  const el = document.querySelector(sel)
+  if (!el || !el.offsetHeight) return null
+  const v = n => Number(el.style.getPropertyValue(`--tsl-${n}`))
+  return { x: v('col') - 1, y: v('row') - 1, w: v('cols'), h: v('rows') }
+}, widget(id))
 const box = sel => page.locator(sel).evaluate(e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } })
 
 await check('layout: a panel dragged by its title snaps to the grid; the others make room', async () => {
   const before = await cell('staff')
-  const header = await box('#mod-staff .module-header')
+  const header = await box(`${widget('staff')} > .tsl-header`)
   const target = await box('#mod-analysis')
-  await page.mouse.move(header.x + 30, header.y + header.h / 2)
+  await page.mouse.move(header.x + 40, header.y + header.h / 2)
   await page.mouse.down()
-  await page.mouse.move(target.x + 30, header.y + header.h / 2, { steps: 8 })
+  await page.mouse.move(target.x + 40, header.y + header.h / 2, { steps: 8 })
   await page.mouse.up()
+  await page.waitForTimeout(100)
   const after = await cell('staff')
-  assert(after.col !== before.col, `did not move: ${JSON.stringify(after)}`)
-  const g = await page.evaluate(() => JSON.parse(localStorage.getItem('layout')))
+  assert(after.x === 3 && before.x === 0, `did not move to where it was dropped: ${JSON.stringify([before, after])}`)
+  const g = await storedCells()
   const hit = (a, b) => a.id !== b.id && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
-  assert(!g.some(a => g.some(b => hit(a, b))), 'two panels in the same cells')
-  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('layout')).find(c => c.id === 'staff'))
-  assert(`${stored.x + 1} / span ${stored.w}` === after.col, `not stored: ${JSON.stringify(stored)}`)
+  assert(g.length && !g.some(a => g.some(b => hit(a, b))), 'two panels in the same cells')
+  assert(g.find(c => c.id === 'staff').x === 3, 'not stored')
+})
+
+await check('layout: what is changed stays in it; Reset brings the ready-made one back, and Undo the change', async () => {
+  const moved = await cell('staff')
+  await page.click('#btn-layout')
+  await page.click('#layout-menu [data-preset="study"]')
+  await page.click('#layout-menu [data-preset="standard"]')
+  assert((await cell('staff')).x === moved.x, 'the change did not stay in Standard')
+  await page.click('#layout-menu [data-layout-do="reset"]')
+  assert((await cell('staff')).x === 0, `not as it came: ${JSON.stringify(await cell('staff'))}`)
+  assert(await page.locator('#layout-menu [data-layout-do="reset"]').isDisabled(), 'Reset offered with nothing changed')
+  await page.click('#layout-menu [data-layout-do="more"]')
+  await page.locator('.tsl-dock [role^="menuitem"]', { hasText: 'Undo layout change' }).click()
+  assert((await cell('staff')).x === moved.x, 'Undo did not bring the change back')
+  await page.keyboard.press('Escape')
+  await page.mouse.click(5, 990)
+  await preset('standard')
+})
+
+await check('a panel in a window of its own: drawn, played and with its options there; closed, back in its place', async () => {
+  // Its place in the layout: where it is drawn follows what the panels above it hold
+  const before = (await storedCells()).find(c => c.id === 'piano') ?? { id: 'piano', x: 0, y: 26, w: 12, h: 5 }
+  await page.click(more('piano'))
+  await page.click('#menu-piano [data-panel-move]')
+  await page.locator('.tsl-dock [role^="menuitem"]', { hasText: 'Move…' }).click()
+  const [win] = await Promise.all([page.context().waitForEvent('page'), page.locator('.tsl-dock [role^="menuitem"]', { hasText: 'Separate window' }).click()])
+  await win.waitForSelector('#piano-container rect[data-note]', { state: 'attached' })
+  assert(await cell('piano') === null, 'still on the board')
+  await play([60, 64, 67], 200)
+  const plain = await page.evaluate(() => ['white', 'black'].map(n => getComputedStyle(document.documentElement).getPropertyValue(`--piano-${n}`).trim()))
+  const lit = await win.locator('#piano-container rect[data-note]').evaluateAll((rs, plain) => rs.filter(r => !plain.includes(r.getAttribute('fill'))).map(r => r.dataset.note), plain)
+  await off([60, 64, 67])
+  assert(lit.join(' ') === 'C4 E4 G4', `lit in the window: ${lit}`)
+  // A key pressed there sounds in the detector here; the ⋯ and the keyboard work there too
+  await win.locator('#piano-container rect[data-note="A4"]').dispatchEvent('pointerdown', { button: 0, pointerId: 1 })
+  await page.waitForFunction(() => /A4/.test(document.getElementById('chord-summary').textContent), null, { timeout: 3000 })
+  await win.locator('#piano-container rect[data-note="A4"]').dispatchEvent('pointerup', { pointerId: 1 })
+  await win.click(more('piano'))
+  await win.click('#btn-piano-scale')
+  assert(await win.getAttribute('#btn-piano-scale', 'aria-pressed') === 'true', 'an option in the window')
+  await win.click('#btn-piano-scale')
+  await win.keyboard.press('Escape')
+  await win.keyboard.press('h')
+  await page.waitForFunction(() => document.getElementById('btn-hold').classList.contains('active-mode'), null, { timeout: 3000 })
+  await win.keyboard.press('h')
+  await win.close()
+  await page.waitForFunction(() => !!document.getElementById('piano-container')?.offsetHeight, null, { timeout: 5000 })
+  await page.waitForTimeout(100)
+  const back = (await storedCells()).find(c => c.id === 'piano')
+  assert(JSON.stringify(back) === JSON.stringify(before), `back at ${JSON.stringify(back)}, from ${JSON.stringify(before)}`)
+})
+
+await check('layouts stored before the dock open as they were: the one in use and the saved ones', async () => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'en-US' })
+  await context.addInitScript(FAKE_MIDI)
+  await context.addInitScript(() => {
+    if (localStorage.getItem('layout')) return
+    localStorage.setItem('layout', JSON.stringify([{ id: 'chord', x: 0, y: 0, w: 12, h: 3 }, { id: 'piano', x: 2, y: 3, w: 8, h: 6 }]))
+    localStorage.setItem('layouts', JSON.stringify({ Lesson: [{ id: 'staff', x: 0, y: 0, w: 6, h: 8 }, { id: 'cof', x: 6, y: 0, w: 6, h: 8 }] }))
+  })
+  const p = await context.newPage()
+  await p.goto(URL_)
+  const at = id => p.locator(widget(id)).evaluate(e => ['col', 'row', 'cols', 'rows'].map(k => Number(e.style.getPropertyValue(`--tsl-${k}`))).join())
+  const piano = await at('piano')
+  await p.click('#btn-layout')
+  const names = await p.locator('#layout-menu [data-saved]').allInnerTexts()
+  await p.click('#layout-menu [data-saved="Lesson"]')
+  await p.waitForTimeout(200)
+  await p.reload()
+  const cof = await at('cof')
+  // The windows for OBS keep their address
+  const w = await context.newPage()
+  await w.goto(`${URL_}?window=saved%3ALesson&bg=green&panels=solid`)
+  await w.waitForFunction(() => document.body.classList.contains('layout-window'))
+  const title = await w.title(), shown = await w.locator(SHOWN).evaluateAll(es => es.map(e => e.dataset.module).join())
+  await context.close()
+  assert(piano === '3,4,8,6', `the one in use: piano at ${piano}`)
+  assert(names.join() === 'Lesson,My layout', `saved: ${names}`)
+  assert(cof === '7,1,6,8', `Lesson after a reload: circle at ${cof}`)
+  assert(title === 'Modus window: Lesson' && shown === 'staff,cof', `window: ${title}, ${shown}`)
 })
 
 await check('layout: the corner resizes a panel, and the diagram fills it', async () => {
   const width = () => page.locator('#cof-container svg').evaluate(s => s.getBoundingClientRect().width)
   const w0 = await width()
-  const corner = await box('#mod-cof .module-resize')
+  const corner = await box(`${widget('cof')} .tsl-widget-resize`)
   await page.mouse.move(corner.x + 6, corner.y + 6)
   await page.mouse.down()
   await page.mouse.move(corner.x + 200, corner.y + 200, { steps: 8 })
@@ -1096,7 +1199,7 @@ await check('layout: the corner resizes a panel, and the diagram fills it', asyn
 
 await check('layout: × hides a panel, the ▦ menu shows it again; a preset puts every panel back', async () => {
   await showPanel('velocity')
-  await page.click('#mod-velocity .module-close')
+  await page.click(`${widget('velocity')} .module-close`)
   assert(await cell('velocity') === null, 'still shown')
   await page.click('#btn-layout')
   assert(!(await page.locator('#layout-menu input[data-module="velocity"]').isChecked()), 'box checked')
@@ -1123,8 +1226,8 @@ await check('layout: × hides a panel, the ▦ menu shows it again; a preset put
   await page.locator('.undo-btn').click()
   await page.click('#btn-layout')
   assert(await page.locator('#layout-menu [data-saved="Mine"]').count() === 1, 'Undo of deleting it')
-  await page.click('#layout-menu [data-preset="standard"]')
   await page.mouse.click(5, 990)
+  await preset('standard')
   assert(!(await page.locator('#layout-menu').getAttribute('class')).includes('open'), 'menu open')
 })
 
@@ -1182,38 +1285,34 @@ await check('a panel\'s preferences in its menu are the ones in Settings', async
 })
 
 await check('P presents the layout without controls, filling the window; Esc leaves', async () => {
-  await page.click('#btn-layout')
-  await page.click('#layout-menu [data-preset="class"]')
-  await page.mouse.click(5, 990)
+  await preset('class')
   await page.keyboard.press('p')
   assert(await page.evaluate(() => document.body.classList.contains('presenting')), 'not presenting')
   assert(!(await page.locator('#z1-toolbar').isVisible()), 'toolbar shown')
-  assert(!(await page.locator('#mod-chord .module-header').isVisible()), 'panel header shown')
+  assert(!(await page.locator(`${widget('chord')} > .tsl-header`).isVisible()), 'panel header shown')
   await play([60, 64, 67])
   await page.waitForFunction(() => document.querySelector('#mod-chord .chord-name-badge')?.textContent === 'C')
   const size = await page.locator('#mod-chord .chord-name-badge').evaluate(e => parseFloat(getComputedStyle(e).fontSize))
   assert(size > 40, `chord name ${size}px`)
-  const bottom = await page.locator('.module:not(.module-hidden)').evaluateAll(els => Math.max(...els.map(e => e.getBoundingClientRect().bottom)))
+  const bottom = await page.locator(SHOWN).evaluateAll(els => Math.max(...els.map(e => e.getBoundingClientRect().bottom)))
   const vh = await page.evaluate(() => window.innerHeight)
   assert(Math.abs(bottom - vh) < 30, `layout does not fill the window: ${bottom} of ${vh}`)
   await off([60, 64, 67])
   await page.keyboard.press('Escape')
   assert(!(await page.evaluate(() => document.body.classList.contains('presenting'))), 'still presenting')
   assert(!(await page.locator('#btn-present').getAttribute('class')).includes('active-mode'), 'button lit')
-  await page.click('#btn-layout')
-  await page.click('#layout-menu [data-preset="standard"]')
-  await page.mouse.click(5, 990)
+  await preset('standard')
 })
 
 await check('P at a projector\'s 1280×720: Class fills the window; Standard, too tall to, keeps its sizes and scrolls', async () => {
   await page.setViewportSize({ width: 1280, height: 720 })
-  const present = async preset => {
-    await page.click('#btn-layout'); await page.click(`#layout-menu [data-preset="${preset}"]`); await page.mouse.click(5, 700)
+  const present = async id => {
+    await preset(id, [5, 700])
     await page.keyboard.press('p')
     await page.waitForTimeout(200)
     const r = await page.evaluate(() => ({
       scrolls: document.body.classList.contains('presenting-scroll'),
-      height: document.documentElement.scrollHeight,
+      height: document.querySelector('.tsl-board').scrollHeight,
       chord: Math.round(document.getElementById('mod-chord').getBoundingClientRect().height),
     }))
     await page.keyboard.press('Escape')
@@ -1228,19 +1327,19 @@ await check('P at a projector\'s 1280×720: Class fills the window; Standard, to
 
 await check('a phone stacks the panels in one column, in layout order', async () => {
   await page.setViewportSize({ width: 400, height: 800 })
-  const xs = await page.locator('.module:not(.module-hidden)').evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().x)))
+  const xs = await page.locator(SHOWN).evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().x)))
   assert(new Set(xs).size === 1, `columns: ${[...new Set(xs)]}`)
-  const order = await page.locator('.module:not(.module-hidden)').evaluateAll(els =>
+  const order = await page.locator(SHOWN).evaluateAll(els =>
     els.map(e => [e.dataset.module, e.getBoundingClientRect().y]).sort((a, b) => a[1] - b[1]).map(a => a[0]))
   assert(order[0] === 'chord' && order.indexOf('song') < order.indexOf('tuner') && order.at(-1) === 'metronome', `order: ${order}`)   // the tools last
   await page.setViewportSize({ width: 1440, height: 1000 })
 })
 
 await check('a tablet upright (721 to 1000 px): two columns in layout order, no overlap, nothing dragged; the desktop grid above and the phone below', async () => {
-  const boxes = () => page.locator('.module:not(.module-hidden)').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return { id: e.dataset.module, x: r.x, y: r.y, w: r.width, h: r.height } }))
+  const boxes = () => page.locator(SHOWN).evaluateAll(els => els.map(e => { const r = e.closest('.tsl-group').getBoundingClientRect(); return { id: e.dataset.module, x: r.x, y: r.y, w: r.width, h: r.height } }))
   const overlap = bs => bs.some((a, i) => bs.some((b, j) => j > i && a.x < b.x + b.w - 1 && b.x < a.x + a.w - 1 && a.y < b.y + b.h - 1 && b.y < a.y + a.h - 1))
   // The media query's change redraws the grid a moment after the resize: wait for it
-  const twoColumns = (on, why) => page.waitForFunction(on => document.getElementById('grid').classList.contains('grid-2') === on, on, { timeout: 5000 }).catch(() => { throw new Error(why) })
+  const twoColumns = (on, why) => page.waitForFunction(on => document.querySelector('.tsl-board').hasAttribute('data-tsl-paired') === on, on, { timeout: 5000 }).catch(() => { throw new Error(why) })
   for (const width of [768, 1000]) {
     await page.setViewportSize({ width, height: 1024 })
     await twoColumns(true, `${width}: not two columns`)
@@ -1253,10 +1352,10 @@ await check('a tablet upright (721 to 1000 px): two columns in layout order, no 
     assert(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)), `${width}: horizontal scroll`)
   }
   // A drag does nothing here: the stored layout stays
-  const before = await page.evaluate(() => localStorage.getItem('layout'))
-  const h = await page.locator('#mod-staff .module-header').boundingBox()
+  const before = await page.evaluate(() => localStorage.getItem('dock'))
+  const h = await page.locator(`${widget('staff')} > .tsl-header`).boundingBox()
   await page.mouse.move(h.x + 40, h.y + 12); await page.mouse.down(); await page.mouse.move(h.x + 300, h.y + 200, { steps: 5 }); await page.mouse.up()
-  assert((await page.evaluate(() => localStorage.getItem('layout'))) === before, 'a drag changed the layout')
+  assert((await page.evaluate(() => localStorage.getItem('dock'))) === before, 'a drag changed the layout')
   await page.setViewportSize({ width: 1001, height: 1000 })
   await twoColumns(false, '1001: still two columns')
   await page.setViewportSize({ width: 720, height: 800 })
@@ -1362,34 +1461,41 @@ await check('keyboard: Help takes the focus and keeps Tab inside until Esc; a pa
   const stillInside = await inside('#shortcut-help')
   await page.keyboard.press('Escape')
   const backOnHelp = await page.evaluate(() => document.activeElement?.id)
-  await page.focus('#mod-guitar .module-header')
+  await page.focus(more('guitar'))
   await page.keyboard.press('Enter')
   const menuFocused = await inside('#menu-guitar')
   await page.keyboard.press('Escape')
-  const backOnHeader = await inside('#mod-guitar .module-header')
+  const backOnHeader = await inside(more('guitar'))
   assert(helpFocused && stillInside && backOnHelp === 'btn-help', `help: in ${helpFocused}, after Tabs ${stillInside}, Esc → ${backOnHelp}`)
-  assert(menuFocused && backOnHeader, `⋯ menu: first option ${menuFocused}, Esc back on the header ${backOnHeader}`)
+  assert(menuFocused && backOnHeader, `⋯ menu: first option ${menuFocused}, Esc back on ⋯ ${backOnHeader}`)
 })
 
-await check('keyboard: a panel is one tab stop; Delete on its header hides it, the focus goes on', async () => {
-  const stops = await page.evaluate(() => [...document.querySelectorAll('#mod-key header *, #mod-key header')].filter(e => e.tabIndex >= 0).length)
-  assert(stops === 1, `tab stops in the Key panel's header: ${stops}`)
-  await page.focus('#mod-tuner .module-header')
+await check('keyboard: a panel is two tab stops, its handle and its ⋯; Delete on the handle hides it, the focus goes on; F6 goes from panel to panel', async () => {
+  const stops = await page.evaluate(sel => [...document.querySelectorAll(`${sel} > .tsl-header *`)].filter(e => e.tabIndex >= 0 && e.offsetWidth).map(e => e.className), widget('key'))
+  assert(stops.length === 2, `tab stops in the Key panel's header: ${stops}`)
+  const at = () => page.evaluate(() => document.activeElement?.classList.contains('tsl-widget-handle') && document.activeElement.closest('.tsl-group').dataset.panel)
+  await page.focus(handle('chord'))
+  await page.keyboard.press('F6')
+  // To what had the focus last in the next panel, its handle the first time
+  const next = await page.evaluate(() => document.activeElement?.closest('.tsl-group')?.dataset.panel)
+  await page.focus(handle('tuner'))
   await page.keyboard.press('Delete')
-  const hidden = await page.locator('#mod-tuner').evaluate(e => e.classList.contains('module-hidden'))
-  const focused = await page.evaluate(() => document.activeElement?.classList.contains('module-header') && document.activeElement.closest('.module').id)
+  await page.waitForTimeout(100)
+  const hidden = await cell('tuner') === null
+  const focused = await at()
   await showPanel('tuner')
-  assert(hidden && focused && focused !== 'mod-tuner', `hidden ${hidden}, focus on ${focused}`)
+  assert(next === 'staff', `F6 from Chord: ${next}`)
+  assert(hidden && focused && focused !== 'tuner', `hidden ${hidden}, focus on ${focused}`)
 })
 
 await check('keyboard: the circle\'s segments describe the keys, not the mouse; Enter keeps the focus on the segment', async () => {
   const d = await page.evaluate(() => [...document.querySelectorAll('#cof-container [data-chord]')].map(e => [!!e.dataset.key, e.getAttribute('aria-description')]))
   assert(d.length && d.every(([key, text]) => text === (key ? 'Enter: play · Enter twice: set as key' : 'Enter: play')), `descriptions: ${JSON.stringify(d.slice(0, 3))}`)
-  // Chrome's accessibility tree: a header's description is not its mouse tooltip
+  // Chrome's accessibility tree: a panel's handle says where the panel is, not its mouse tooltip
   const cdp = await page.context().newCDPSession(page)
   const { nodes } = await cdp.send('Accessibility.getFullAXTree')
-  const header = nodes.find(n => n.name?.value?.startsWith('Staff panel:'))
-  assert(header && !header.description?.value, `header description: ${header?.description?.value}`)
+  const header = nodes.find(n => n.name?.value === 'Move Staff')
+  assert(/^column \d+, row \d+/.test(header?.description?.value ?? ''), `handle description: ${header?.description?.value}`)
   await page.focus('#cof-container [data-chord="D"]')
   await page.keyboard.press('Enter')
   await page.waitForTimeout(300)
@@ -1971,7 +2077,7 @@ await check('Spanish from Settings: the page reloads in Spanish with Do Re Mi, h
   assert(await page.evaluate(() => document.documentElement.lang) === 'es', 'html lang')
   assert((await text('#key-select option')) === 'Tono: auto', `key select: ${await text('#key-select option')}`)
   assert((await text('#btn-hold')) === 'Mantener', 'Hold button')
-  assert((await text('#mod-history .module-title')) === 'Historial', 'history title')
+  assert((await text('.tsl-group[data-panel="history"] .tsl-widget-name')) === 'Historial', 'history title')
   assert((await page.locator('.history-chip-symbol').allInnerTexts())[0] === 'Do', `chips: ${(await page.locator('.history-chip-symbol').allInnerTexts()).join(',')}`)
   assert(await toolbarRows() === 1, 'toolbar wraps in Spanish')
 })
@@ -1997,12 +2103,12 @@ await check('Spanish: letters again from Settings', async () => {
   await page.waitForFunction(() => window.UMT && window.Notae && window.ABCJS)
   await page.waitForTimeout(300)
   assert((await page.locator('#key-select option:checked').innerText()) === 'A menor', 'key name with letters')
-  assert((await text('#mod-history .module-title')) === 'Historial', 'still in Spanish')
+  assert((await text('.tsl-group[data-panel="history"] .tsl-widget-name')) === 'Historial', 'still in Spanish')
   await openSettings('general')
   await Promise.all([page.waitForEvent('load'), pickSetting('help-lang', 'en')])
   await page.waitForFunction(() => window.UMT && window.Notae && window.ABCJS)
   await page.waitForTimeout(300)
-  assert((await text('#mod-history .module-title')) === 'History', 'back in English')
+  assert((await text('.tsl-group[data-panel="history"] .tsl-widget-name')) === 'History', 'back in English')
 })
 
 await check('theme: follows the system, light from Settings without a reload, diagrams redrawn', async () => {
@@ -2010,8 +2116,7 @@ await check('theme: follows the system, light from Settings without a reload, di
   const theme = () => page.evaluate(() => document.documentElement.dataset.theme)
   assert(await theme() === 'dark' && await bg() === 'rgb(20, 20, 20)', `dark: ${await theme()} ${await bg()}`)
   await page.emulateMedia({ colorScheme: 'light' })
-  await page.waitForTimeout(100)
-  assert(await theme() === 'light', 'does not follow the system')
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light', null, { timeout: 5000 }).catch(() => { throw new Error('does not follow the system') })
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.waitForTimeout(100)
   await setKey('C Major')
@@ -2067,7 +2172,7 @@ await check('without the soundfont-player script the app still renders, audio in
   await p.waitForFunction(() => window.UMT && window.Notae && window.ABCJS)
   await p.waitForTimeout(300)
   const r = await p.evaluate(() => ({
-    zone1: document.getElementById('grid').innerHTML.length,
+    zone1: document.getElementById('dock').innerHTML.length,
     status: document.getElementById('audio-status')?.textContent,
   }))
   await context.close()
@@ -2158,7 +2263,7 @@ await check('a phone: the bar at the bottom opens its menus as sheets; Help is f
   await p.touchscreen.tap(195, 30)
   await p.tap('#tab-layout')
   await p.tap('.pop-sheet input[data-module="staff"]')
-  const staffHidden = await p.locator('#mod-staff').evaluate(e => e.classList.contains('module-hidden'))
+  const staffHidden = await p.locator('#mod-staff').evaluate(e => !e.offsetHeight)
   await p.tap('.pop-sheet input[data-module="staff"]')
   await p.touchscreen.tap(195, 30)
   await p.tap('#btn-help')

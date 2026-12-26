@@ -2,6 +2,7 @@
 // views: the chord's playable shapes one at a time, every place its notes are on the neck, or
 // the key's scale on the neck, whole or by positions (CAGED, three notes per string).
 
+import { byId, queryAll } from '../ui/windows'
 import { tryParseChord, tryUMT, functionColor, type HarmonicFunction } from '../theory/chord'
 import { SCALE_CHOICES, SCALE_SYSTEMS, scaleSymbol, scaleInfo, systemsFor, scalePositions, neckWindows, shapeName, type ScaleChoice, type ScaleSystem, type ScalePosition } from '../theory/scales'
 import { playableVoicings, tuningToMidi, normalizeNoteName } from '../theory/voicings'
@@ -185,7 +186,7 @@ function foot(where: string, total: number, idx: number): string {
 
 /** Instrument, tuning, its strings and the labels, in the panel's ⋯ menu. */
 function renderMenu() {
-  const menu = document.getElementById('strings-menu')
+  const menu = byId('strings-menu')
   if (!menu) return
   const chip = (attr: string, value: string, label: string, on: boolean) =>
     `<button type="button" class="menu-chip" ${attr}="${value}" data-label="${escapeAttr(label)}" aria-pressed="${on}">${escapeAttr(label)}</button>`
@@ -207,7 +208,7 @@ function renderMenu() {
     <div class="menu-chips">${SCALE_LABEL_MODES.map(m => chip('data-scale-labels', m, t(`strings.scale.labels.${m}`), scaleLabelMode === m)).join('')}</div>` : ''}`
   if (menu.dataset.wired) return
   menu.dataset.wired = '1'
-  const redraw = () => { const c = document.getElementById('guitar-container'); if (c) redrawFresh(c) }
+  const redraw = () => { const c = byId('guitar-container'); if (c) redrawFresh(c) }
   menu.addEventListener('click', e => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-instrument], [data-tuning], [data-labels], [data-scale], [data-scale-labels]')
     if (!b) return
@@ -278,7 +279,7 @@ function wireChrome(container: HTMLElement) {
   // The caption opens the ⋯ menu, where instrument and tuning are changed
   container.querySelector('.strings-caption')?.addEventListener('click', e => {
     e.stopPropagation()
-    document.querySelector<HTMLElement>('#mod-guitar .module-more')?.click()
+    queryAll('.module-more[data-menu="guitar"]')[0]?.click()
   })
 }
 

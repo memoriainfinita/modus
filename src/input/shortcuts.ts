@@ -1,3 +1,4 @@
+import { forEachDocument } from '../ui/windows'
 import { t } from '../i18n/i18n'
 import type { StringKey } from '../i18n/en'
 import { escapeHtml } from '../ui/html'
@@ -9,7 +10,7 @@ import { MODULE_IDS } from '../layout/presets'
 
 // Keys that are always the same: Esc, the readings, Tab, the keys on a panel title and on the circle
 const FIXED_KEYS: [string, StringKey][] = [
-  ['kbd.esc', 'shortcut.escape'], ['1–9', 'shortcut.candidate'], ['Tab', 'shortcut.tab'], ['kbd.panelArrows', 'shortcut.panelArrows'],
+  ['kbd.esc', 'shortcut.escape'], ['1–9', 'shortcut.candidate'], ['Tab', 'shortcut.tab'], ['F6', 'shortcut.f6'], ['kbd.panelArrows', 'shortcut.panelArrows'],
   ['kbd.panelKeys', 'shortcut.panelKeys'], ['kbd.cofArrows', 'shortcut.cofArrows'],
 ]
 
@@ -127,12 +128,12 @@ export interface KeyActions {
 }
 
 export function wireKeyboard(actions: KeyActions) {
-  document.addEventListener('keydown', (e) => {
+  forEachDocument(doc => doc.addEventListener('keydown', (e) => {
     // Leave browser/OS shortcuts (Ctrl+C, Cmd+S…) and form controls alone.
     if (e.ctrlKey || e.metaKey || e.altKey) return
-    const t = e.target
-    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return
-    if (t instanceof HTMLElement && t.isContentEditable) return
+    // By what it is, not by its class: an element of another window has that window's classes
+    const t = e.target as HTMLElement | null
+    if (t?.matches?.('input, textarea, select') || t?.isContentEditable) return
     if (keyBelongsToControl(e)) return
 
     // Fixed keys first: Esc closes or cancels, 1–9 pick a reading
@@ -154,5 +155,5 @@ export function wireKeyboard(actions: KeyActions) {
       case 'stepNext': e.preventDefault(); actions.step(1); break
       case 'delete': if (actions.deleteAtCursor()) e.preventDefault(); break
     }
-  })
+  }))
 }

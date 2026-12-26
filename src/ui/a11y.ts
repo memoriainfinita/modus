@@ -2,6 +2,8 @@
 // the detector shows, names for the buttons that only carry an icon, and Enter / Space on
 // anything clickable that is not a button.
 
+import { activeDocument } from './windows'
+
 let live: HTMLElement | null = null
 let pending: ReturnType<typeof setTimeout> | null = null
 let pendingSounding = false
@@ -16,13 +18,16 @@ let lastId = ''
  */
 export function announce(text: string, delay = 350, sounding?: string) {
   if (typeof document === 'undefined') return
+  const doc = activeDocument()
+  // The region of the window the user is in: a screen reader hears no other
+  if (live && live.ownerDocument !== doc) { live.remove(); live = null }
   if (!live) {
-    live = document.createElement('div')
+    live = doc.createElement('div')
     live.id = 'sr-live'
     live.className = 'sr-only'
     live.setAttribute('aria-live', 'polite')
     live.setAttribute('aria-atomic', 'true')
-    document.body.appendChild(live)
+    doc.body.appendChild(live)
   }
   if (sounding !== undefined) {
     if (sounding === lastId && !(pending && pendingSounding)) return
@@ -55,9 +60,11 @@ export function labelIconButtons(root: ParentNode) {
 }
 
 /** Keeps naming icon buttons as panels draw new ones. */
-export function watchIconButtons(root: HTMLElement) {
-  labelIconButtons(root)
-  new MutationObserver(() => labelIconButtons(root)).observe(root, { childList: true, subtree: true })
+export function watchIconButtons(...roots: HTMLElement[]) {
+  for (const root of roots) {
+    labelIconButtons(root)
+    new MutationObserver(() => labelIconButtons(root)).observe(root, { childList: true, subtree: true })
+  }
 }
 
 /** An element that is clicked becomes reachable with Tab and pressed with Enter or Space. */
@@ -100,11 +107,13 @@ export function onLongPress(el: HTMLElement, fn: () => void) {
 /** Whether a key press belongs to the focused control (a button takes Enter and Space). */
 export function keyBelongsToControl(e: KeyboardEvent): boolean {
   // Element, not HTMLElement: the circle's segments are SVG
-  const t = e.target
-  if (!(t instanceof Element)) return false
+  const t = e.target as Element | null
+  if (!t?.closest) return false
+  // The dock's menus and dialogs take every key: letters look for an entry
+  if (t.closest('.tsl-dock [role="menu"], .tsl-dock dialog')) return true
   if ((e.key === ' ' || e.key === 'Enter') && t.closest('button, a[href], [role="button"], summary')) return true
-  // A focused panel header moves the panel with the arrows and hides it with Delete
-  if ((e.key.startsWith('Arrow') || e.key === 'Delete') && t.classList.contains('module-header')) return true
+  // A panel's handle, pressed, moves it with the arrows; Delete hides it and Esc puts it back
+  if ((e.key.startsWith('Arrow') || e.key === 'Delete' || (e.key === 'Escape' && t.getAttribute('aria-pressed') === 'true')) && t.closest('[data-tsl-control]')) return true
   // A focused circle segment moves the focus round the circle
   if ((e.key.startsWith('Arrow') || e.key === 'Home') && t.closest('#cof-container')) return true
   return false

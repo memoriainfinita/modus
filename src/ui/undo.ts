@@ -1,6 +1,7 @@
 // Destructive actions run at once and offer Undo for a few seconds instead of asking first.
 // One toast at a time: a new action replaces the previous offer.
 
+import { activeDocument } from './windows'
 import { escapeHtml } from './html'
 import { t } from '../i18n/i18n'
 
@@ -21,6 +22,6 @@ export function showUndo(message: string, undo: () => void) {
   el.className = 'undo-toast'
   el.innerHTML = `<span>${escapeHtml(message)}</span><button class="undo-btn">${escapeHtml(t('undo'))}</button>`
   el.querySelector('button')!.addEventListener('click', () => { dismiss(); undo() })
-  document.body.appendChild(el)
+  activeDocument().body.appendChild(el)   // where the user is: a panel may be in a window of its own
   current = { el, timer: window.setTimeout(dismiss, UNDO_MS) }
 }

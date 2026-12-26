@@ -2,6 +2,8 @@
 // A menu can have several buttons (the top bar's and the bottom bar's on a phone); it opens
 // under the one pressed.
 
+import { forEachDocument } from './windows'
+
 type Pop = { menu: HTMLElement; onOpen?: () => void }
 let current: { pop: Pop; trigger: HTMLElement } | null = null
 
@@ -26,7 +28,7 @@ const phone = () => matchMedia('(max-width: 720px)').matches
 function openPopover(pop: Pop, trigger: HTMLElement) {
   closePopover()
   const sheet = phone() && SHEETS.has(pop.menu.id)
-  const anchor = sheet ? document.body : trigger.closest<HTMLElement>('.pop-anchor') ?? trigger.parentElement!
+  const anchor = sheet ? trigger.ownerDocument.body : trigger.closest<HTMLElement>('.pop-anchor') ?? trigger.parentElement!
   anchor.appendChild(pop.menu)
   pop.menu.classList.toggle('pop-sheet', sheet)
   pop.menu.classList.add('open')
@@ -55,37 +57,39 @@ export function isPopoverOpen(menu: HTMLElement): boolean { return current?.pop.
 // A finger dragging a sheet down by its handle (which takes no scrolling, so the browser does
 // not cancel the pointer) pulls it down; let go past 80 px it closes, short of that it goes back.
 let pull: { menu: HTMLElement; y: number; id: number } | null = null
-document.addEventListener('pointerdown', e => {
-  const handle = (e.target as HTMLElement).closest?.<HTMLElement>('.pop-handle')
-  const menu = handle?.closest<HTMLElement>('.pop-sheet.open')
-  if (!menu) return
-  pull = { menu, y: e.clientY, id: e.pointerId }
-  try { handle!.setPointerCapture(e.pointerId) } catch { }   // refused for a pointer the browser no longer tracks
-})
-document.addEventListener('pointermove', e => {
-  if (!pull || e.pointerId !== pull.id) return
-  pull.menu.style.transform = `translateY(${Math.max(0, e.clientY - pull.y)}px)`
-})
-const release = (e: PointerEvent) => {
-  if (!pull || e.pointerId !== pull.id) return
-  const { menu, y } = pull
-  pull = null
-  menu.style.transform = ''
-  if (e.clientY - y > 80 && current?.pop.menu === menu) closePopover()
-}
-document.addEventListener('pointerup', release)
-document.addEventListener('pointercancel', release)
+forEachDocument(doc => {
+  doc.addEventListener('pointerdown', e => {
+    const handle = (e.target as HTMLElement).closest?.<HTMLElement>('.pop-handle')
+    const menu = handle?.closest<HTMLElement>('.pop-sheet.open')
+    if (!menu) return
+    pull = { menu, y: e.clientY, id: e.pointerId }
+    try { handle!.setPointerCapture(e.pointerId) } catch { }   // refused for a pointer the browser no longer tracks
+  })
+  doc.addEventListener('pointermove', e => {
+    if (!pull || e.pointerId !== pull.id) return
+    pull.menu.style.transform = `translateY(${Math.max(0, e.clientY - pull.y)}px)`
+  })
+  const release = (e: PointerEvent) => {
+    if (!pull || e.pointerId !== pull.id) return
+    const { menu, y } = pull
+    pull = null
+    menu.style.transform = ''
+    if (e.clientY - y > 80 && current?.pop.menu === menu) closePopover()
+  }
+  doc.addEventListener('pointerup', release)
+  doc.addEventListener('pointercancel', release)
 
-document.addEventListener('pointerdown', e => {
-  if (!current) return
-  const target = e.target as Node
-  if (current.pop.menu.contains(target) || current.trigger.contains(target)) return
-  closePopover()
-}, true)
+  doc.addEventListener('pointerdown', e => {
+    if (!current) return
+    const target = e.target as Node
+    if (current.pop.menu.contains(target) || current.trigger.contains(target)) return
+    closePopover()
+  }, true)
 
-document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape' || !current) return
-  const trigger = current.trigger
-  closePopover()
-  trigger.focus()
+  doc.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !current) return
+    const trigger = current.trigger
+    closePopover()
+    trigger.focus()
+  })
 })

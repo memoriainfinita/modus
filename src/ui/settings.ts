@@ -5,6 +5,7 @@
 // menu, and Sound the bar's instrument and volume.
 // Data: export and import the settings and layouts to a file, or reset them, with Undo.
 
+import { byId } from './windows'
 import { escapeHtml } from './html'
 import { save, loadChoice } from './storage'
 import { showUndo } from './undo'
@@ -601,7 +602,7 @@ function renderMirrors() {
   sources.clear()
   const panels = el.querySelector<HTMLElement>('[data-mirror-of="panels"]')
   if (panels) panels.innerHTML = MODULE_IDS.map(id => {
-    const menu = document.getElementById(`menu-${id}`)
+    const menu = byId(`menu-${id}`)
     const name = t(`module.${id}` as StringKey)
     const rows = menu ? mirrorRows(menu, id, name) : ''
     return rows ? `<h3 class="set-group">${escapeHtml(name)}</h3>${rows}` : ''

@@ -1,6 +1,6 @@
-// The layout grid: panels on twelve columns and rows of fixed height, never overlapping.
-// A panel moved or resized takes the cells it is dropped on; the panels it lands on go
-// below it, and every panel then rises as far as it can, as in a page that reflows.
+// The grid a layout is written in: panels on twelve columns and rows of fixed height, never
+// overlapping. The ready-made layouts are written in it, and so are the ones stored before the dock
+// took them (layout/dock.ts).
 
 export const COLS = 12
 
@@ -25,15 +25,10 @@ export function overlaps(a: Cell, b: Cell): boolean {
 
 const byPosition = (a: Cell, b: Cell) => a.y - b.y || a.x - b.x
 
-/**
- * Lays the panels out with no overlap: `first`, when given, keeps its place; the rest,
- * top to bottom, each rise while the row above is free and go below whatever they hit.
- */
-export function compact(grid: Grid, first?: string): Grid {
-  const fixed = grid.find(c => c.id === first)
-  const placed: Cell[] = fixed ? [clampCell(fixed)] : []
-  const rest = grid.filter(c => c.id !== first).map(clampCell).sort(byPosition)
-  for (const c of rest) {
+/** Lays the panels out with no overlap: top to bottom, each rises to the one above it and goes below whatever it hits. */
+export function compact(grid: Grid): Grid {
+  const placed: Cell[] = []
+  for (const c of grid.map(clampCell).sort(byPosition)) {
     const cell = { ...c }
     const sameColumns = (p: Cell) => p.x < cell.x + cell.w && cell.x < p.x + p.w
     // Up to just below the nearest panel above it in its columns, then below anything it hits
@@ -43,75 +38,6 @@ export function compact(grid: Grid, first?: string): Grid {
     placed.push(cell)
   }
   return placed.sort(byPosition)
-}
-
-/** The panel at its new place or size; the others make room and close up. */
-export function placeCell(grid: Grid, cell: Cell): Grid {
-  const others = grid.filter(c => c.id !== cell.id)
-  const moved = compact([...others, clampCell(cell)], cell.id)
-  // The moved panel rises too, once the others are out of its way
-  return compact(moved)
-}
-
-/** A panel added at the bottom, full width unless it says otherwise. */
-export function addCell(grid: Grid, cell: Omit<Cell, 'y'>): Grid {
-  const bottom = grid.reduce((m, c) => Math.max(m, c.y + c.h), 0)
-  return compact([...grid.filter(c => c.id !== cell.id), clampCell({ ...cell, y: bottom })])
-}
-
-export function removeCell(grid: Grid, id: string): Grid {
-  return compact(grid.filter(c => c.id !== id))
-}
-
-/** Fewest rows a panel fitted to its content keeps, empty or not. */
-export const FIT_MIN_H = 3
-
-/**
- * The grid as shown when some panels take the height of their content: each id in `rows`
- * gets those rows, at least FIT_MIN_H and at most its height in the layout, and the panels
- * under it close up. The layout itself keeps the heights it was given.
- */
-export function fitGrid(grid: Grid, rows: Readonly<Record<string, number>>): Grid {
-  const fitted = grid.map(c => {
-    const want = rows[c.id]
-    if (want === undefined) return c
-    return { ...c, h: Math.min(c.h, Math.max(FIT_MIN_H, Math.ceil(want))) }
-  })
-  return fitted.every((c, i) => c.h === grid[i].h) ? grid : compact(fitted)
-}
-
-/** Panels this many columns wide or more, in the layout, take both columns of a two-column page. */
-export const WIDE = 7
-
-/**
- * The grid for a page of two columns (a tablet upright): the panels in layout order, top to bottom
- * and left to right. A wide one takes both columns; the others go in pairs, both as tall as the
- * taller; one left without a partner (the next is wide, or it is the last) takes both columns.
- * Never overlapping and with no hole. The layout itself is not changed.
- */
-export function twoColumns(grid: Grid): Grid {
-  const list = [...grid].sort(byPosition)
-  const out: Grid = []
-  let y = 0
-  for (let i = 0; i < list.length; i++) {
-    const a = list[i]
-    const b = list[i + 1]
-    if (a.w >= WIDE || !b || b.w >= WIDE) {
-      out.push({ id: a.id, x: 0, y, w: 2, h: a.h })
-      y += a.h
-      continue
-    }
-    const h = Math.max(a.h, b.h)
-    out.push({ id: a.id, x: 0, y, w: 1, h }, { id: b.id, x: 1, y, w: 1, h })
-    y += h
-    i++
-  }
-  return out
-}
-
-/** Rows the grid takes. */
-export function gridRows(grid: Grid): number {
-  return grid.reduce((m, c) => Math.max(m, c.y + c.h), 0)
 }
 
 /** Reads a stored grid: known ids only, once each, as numbers; null when nothing usable is left. */

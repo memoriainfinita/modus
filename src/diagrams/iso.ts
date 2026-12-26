@@ -3,6 +3,7 @@
 // joined by lines where they are neighbours; the same notes in other octaves, softer. Its
 // options live in the panel's ⋯ menu and in localStorage as `iso-*`.
 
+import { byId } from '../ui/windows'
 import { functionColor, type HarmonicFunction } from '../theory/chord'
 import { noteNameToMidi, pitchClassOf, PITCH_NAMES_FLAT } from '../theory/notes'
 import { spellPitchClassInKey } from '../theory/spelling'
@@ -123,7 +124,7 @@ export function mixColor(a: string, b: string, amount: number): string {
  * the two switches. Each change is saved, shown pressed and drawn (`onChange`).
  */
 export function wireIsoMenu(o: IsoOptions, onChange: () => void) {
-  const menu = document.getElementById('menu-iso')
+  const menu = byId('menu-iso')
   if (!menu) return
   const CHIPS = { 'iso-layout': 'layout', 'iso-size': 'size', 'iso-orientation': 'orientation', 'iso-colors': 'colors', 'iso-labels': 'labels', 'iso-octaves': 'octaves' } as const
   const value = (id: string) => menu.querySelector<HTMLElement>(`#${id}-value`)!
@@ -137,7 +138,7 @@ export function wireIsoMenu(o: IsoOptions, onChange: () => void) {
     value('iso-up-right').textContent = signed(o.upRight)
     value('iso-center').textContent = noteLabel(`${PITCH_NAMES_FLAT[o.center % 12]}${Math.floor(o.center / 12) - 1}`)
     for (const [id, on] of [['btn-iso-links', o.links], ['btn-iso-scale', o.scale]] as const) {
-      const b = document.getElementById(id)!
+      const b = byId(id)!
       b.classList.toggle('active', on)
       b.setAttribute('aria-pressed', String(on))
     }
@@ -161,8 +162,8 @@ export function wireIsoMenu(o: IsoOptions, onChange: () => void) {
   step('iso-right', 'right', STEP_MIN, STEP_MAX)
   step('iso-up-right', 'upRight', STEP_MIN, STEP_MAX)
   step('iso-center', 'center', CENTER_MIN, CENTER_MAX)
-  document.getElementById('btn-iso-links')!.addEventListener('click', () => { saveIsoOption(o, 'links', !o.links); change() })
-  document.getElementById('btn-iso-scale')!.addEventListener('click', () => { saveIsoOption(o, 'scale', !o.scale); change() })
+  byId('btn-iso-links')!.addEventListener('click', () => { saveIsoOption(o, 'links', !o.links); change() })
+  byId('btn-iso-scale')!.addEventListener('click', () => { saveIsoOption(o, 'scale', !o.scale); change() })
   show()
 }
 

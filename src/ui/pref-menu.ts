@@ -2,6 +2,7 @@
 // two places. A number steps with − and +, a choice is a row of chips, a switch an item,
 // a set a row of chips that each turn on or off.
 
+import { forEachDocument, queryAll } from './windows'
 import { PREFS, getPref, setPref, onPrefChange, type PrefName, type PrefDef } from '../settings/prefs'
 import { prefLabel, prefOptionLabel, formatPrefValue } from './settings'
 import { escapeHtml } from './html'
@@ -50,14 +51,14 @@ export function prefMenuHtml(id: ModuleId): string {
 function refresh(name: PrefName) {
   const def = PREFS[name] as PrefDef
   const v = getPref(name)
-  document.querySelectorAll<HTMLElement>(`[data-pref-value="${name}"]`).forEach(e => { e.textContent = formatPrefValue(def as { unit: string }, v as number) })
-  document.querySelectorAll<HTMLElement>(`[data-pref-bool="${name}"]`).forEach(e => e.setAttribute('aria-pressed', String(v)))
-  document.querySelectorAll<HTMLElement>(`[data-pref-choice="${name}"]`).forEach(e => e.setAttribute('aria-pressed', String(e.dataset.value === v)))
-  document.querySelectorAll<HTMLElement>(`[data-pref-set="${name}"]`).forEach(e => e.setAttribute('aria-pressed', String((v as string[]).includes(e.dataset.value!))))
+  queryAll(`[data-pref-value="${name}"]`).forEach(e => { e.textContent = formatPrefValue(def as { unit: string }, v as number) })
+  queryAll(`[data-pref-bool="${name}"]`).forEach(e => e.setAttribute('aria-pressed', String(v)))
+  queryAll(`[data-pref-choice="${name}"]`).forEach(e => e.setAttribute('aria-pressed', String(e.dataset.value === v)))
+  queryAll(`[data-pref-set="${name}"]`).forEach(e => e.setAttribute('aria-pressed', String((v as string[]).includes(e.dataset.value!))))
 }
 
 export function wirePrefMenus() {
-  document.addEventListener('click', e => {
+  forEachDocument(doc => doc.addEventListener('click', e => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('.pref-items button')
     if (!b) return
     if (b.dataset.prefStep) {
@@ -76,6 +77,6 @@ export function wirePrefMenus() {
       const v = b.dataset.value!
       setPref(name, (now.includes(v) ? now.filter(x => x !== v) : [...now, v]) as never)
     }
-  })
+  }))
   onPrefChange(refresh)
 }

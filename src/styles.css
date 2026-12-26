@@ -389,10 +389,15 @@
 }
 
 /* ─── Reset & base ────────────────────────────────────────────── */
-* { box-sizing: border-box; margin: 0; padding: 0; }
+/* In a layer under tessellae's (index.html loads this sheet first), or it would take the dock's own spacing away */
+@layer reset { * { box-sizing: border-box; margin: 0; padding: 0; } }
 html { background: var(--bg); }
-body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); }
-#app { display: flex; flex-direction: column; min-height: 100vh; }
+body {
+  font-family: system-ui, sans-serif; background: var(--bg); color: var(--text);
+}
+body:has(> #app):not(.view-mode) { display: flex; flex-direction: column; height: calc(100dvh / var(--zoom, 1)); overflow: hidden; }
+/* The bar stays and the board scrolls under it */
+#app { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 
 /* ─── Banners ─────────────────────────────────────────────────── */
 #browser-warning {
@@ -432,7 +437,7 @@ body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--t
   min-width: 24px; min-height: 24px;   /* the smallest target a pointer should need to hit */
 }
 .size-ctrl-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-.size-ctrl-btn:disabled { cursor: default; opacity: .45; }
+:is(.size-ctrl-btn, .ctrl-btn):disabled { cursor: default; opacity: .45; }
 .icon-btn { width: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .ctrl-btn.ghost, .ghost { border-color: transparent; background: transparent; color: var(--text-muted); }
 .ctrl-btn.ghost:hover, .ghost:hover { background: var(--surface); border-color: transparent; color: var(--text); }
@@ -518,7 +523,7 @@ body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--t
 
 /* ─── Workspace ───────────────────────────────────────────────── */
 .workspace { flex: 1; display: flex; align-items: stretch; min-height: 0; }
-.work-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.work-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 /* Where the menus wait, closed, until a button opens one under it (ui/popover.ts) */
 .menu-store { display: contents; }
 /* The bar along the bottom that stands for the page's buttons on a phone (its rules in the phone block) */
@@ -593,60 +598,63 @@ body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--t
   flex: 1; min-width: 0; height: 4px; accent-color: var(--accent); cursor: pointer; vertical-align: middle;
 }
 
-/* ─── Layout grid ─────────────────────────────────────────────── */
-/* Panels on 12 columns and rows of --row (ui/layout.ts); a diagram fills its panel.
-   A panel has no border: its ground sets it apart, 10 px from the next */
-.grid {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  grid-auto-rows: var(--row, 30px);
-  gap: 10px;
-  padding: 10px;
+/* ─── The dock ────────────────────────────────────────────────── */
+/* The panels on tessellae's board (ui/dock.ts), whose own sheet is in a layer: what is here wins.
+   The interface size (--zoom) is on the page and on each panel, not on the dock between them, which
+   measures a dragged panel in the window's own pixels */
+body:has(> #app) { zoom: var(--zoom, 1); }   /* not a panel's own window, which gets this sheet too */
+#dock { flex: 1 1 auto; min-height: 0; zoom: calc(1 / var(--zoom, 1)); }
+.tsl-dock {
+  --tsl-font: system-ui, sans-serif;
+  --tsl-bg: var(--bg); --tsl-fg: var(--text); --tsl-muted: var(--text-muted); --tsl-border: var(--border-soft);
+  --tsl-header-bg: transparent; --tsl-tab-active-bg: var(--surface-2); --tsl-menu-bg: var(--bg-bar);
+  --tsl-accent: var(--accent); --tsl-focus-color: var(--cursor); --tsl-board-gap: calc(10px * var(--zoom, 1));
 }
-/* A tablet upright (721–1000 px): two columns, the layout's panels in its order (layout/grid.ts
-   twoColumns, ui/layout.ts). Nothing is moved or resized by hand there, as on a phone */
-.grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.grid-2 .module-header { cursor: default; }
-.grid-2 .module-resize { display: none; }
-.module {
-  display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative;
-  background: var(--surface-2); border-radius: 8px;
+/* Text of the dock's own menus and windows, at the interface size */
+.tsl-dock :is([role="menu"], dialog) { font-size: calc(13px * var(--zoom, 1)); }
+/* Rows of --row; a diagram fills its panel. A panel has no border: its ground sets it apart */
+.tsl-board { grid-auto-rows: calc(var(--row, 30px) * var(--zoom, 1)); background-image: none; }
+.tsl-group { background: var(--surface-2); }
+.tsl-board > .tsl-group { border: 0; border-radius: 8px; }
+.tsl-board[data-tsl-dragging], .tsl-dock[data-tsl-dragging] .tsl-board { background-image: none; }
+.tsl-group[data-tsl-widget] > .tsl-header {
+  zoom: var(--zoom, 1); display: flex; align-items: center; gap: 4px; padding: 8px 8px 2px 0; min-height: 34px;
+  font-size: 15px; font-weight: 600; color: var(--text-soft); border: 0; background: transparent; border-radius: 8px 8px 0 0;
 }
-.module-hidden { display: none; }
-.module-moving { outline: 2px solid var(--accent); z-index: 2; box-shadow: 0 6px 20px var(--shadow); }
-.module-menu-open { z-index: 30; }
-.module-header {
-  display: flex; align-items: center; gap: 4px; padding: 8px 8px 2px 14px; flex-shrink: 0; min-height: 34px;
-  font-size: 15px; font-weight: 600; color: var(--text-soft); cursor: grab; user-select: none; touch-action: none;
-  border-radius: 8px 8px 0 0;
-}
-.module-moving .module-header { cursor: grabbing; }
-/* The title fills the header up to its buttons: it holds the header's "drag to move" tooltip */
-.module-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: center; }
+.tsl-widget-title { padding-inline: 0; margin-left: -4px; }
+.tsl-widget-name { color: var(--text-soft); }
+/* The handle, quiet until the panel is pointed at or it has the focus */
+.tsl-widget-handle { min-inline-size: 14px; min-block-size: 26px; width: 14px; padding: 0; color: var(--text-dim); font-size: 12px; opacity: 0; transition: opacity .15s; }
+.tsl-group:is(:hover, .module-menu-open) .tsl-widget-handle, .tsl-widget-handle:is(:focus-visible, [aria-pressed="true"]) { opacity: 1; }
+/* The panel's ⋯ opens the dock's menu too, as its last entry: one button, not two */
+.tsl-group > .tsl-header > [data-tsl="group-menu"] { display: none; }
 .module-more, .module-close {
   width: 28px; height: 26px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
   background: none; border: 0; border-radius: 6px; color: var(--text-dim); cursor: pointer; font-size: 17px; line-height: 1; padding: 0;
 }
 .module-more:hover, .module-close:hover, .module-more[aria-expanded="true"] { color: var(--text); background: var(--surface); }
+/* The windows a reload closed, offered again */
+.tsl-reopen { font-size: calc(13px * var(--zoom, 1)); padding-inline: calc(14px * var(--zoom, 1)); color: var(--text-soft); background: var(--bg-bar); }
+.tsl-reopen button { padding: 4px 10px; border: 1px solid var(--border-soft); border-radius: 6px; background: transparent; color: var(--text-soft); font: inherit; cursor: pointer; }
+.tsl-reopen button:hover { border-color: var(--border); color: var(--text); }
+/* In a window a panel is a tab, with its own × */
+.tsl-group:not([data-tsl-widget]) .module-close { display: none; }
+.tsl-widget-resize { opacity: 0; transition: opacity .15s; border-radius: 0 0 8px 0; }
+.tsl-group:hover > .tsl-widget-resize { opacity: 1; }
+.module { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; position: relative; zoom: var(--zoom, 1); }
 .module-body {
   flex: 1; min-height: 0; overflow: auto; padding: 4px 14px 10px;
   display: flex; flex-direction: column; gap: 4px; container-type: size;
 }
-.module-resize {
-  position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; touch-action: none; opacity: 0;
-  border-radius: 0 0 8px 0; transition: opacity .15s;
-  background: linear-gradient(135deg, transparent 50%, var(--border) 50%, var(--border) 60%, transparent 60%, transparent 75%, var(--border) 75%, var(--border) 85%, transparent 85%);
-}
-.module:hover .module-resize, .module-moving .module-resize, .module-resize:focus-visible { opacity: 1; }
 .fit { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
 .fit > svg, .fit > div { width: 100%; height: 100%; }
 #guitar-container { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .module-history .module-body, .module-song .module-body { padding: 0 0 4px; }
 
-/* A panel's ⋯ menu: its options, under the header, over the panels below */
+/* A panel's ⋯ menu: its options, under the button, over the page (ui/layout.ts places it) */
 .module-menu {
-  position: absolute; top: 36px; right: 8px; z-index: 5; min-width: 230px; max-width: min(360px, calc(100vw - 32px));
-  max-height: 70vh; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 1px;
+  position: fixed; inset: auto; margin: 0; color: var(--text); min-width: 230px; max-width: min(360px, calc(100vw - 32px));
+  overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 1px;
   background: var(--bg-bar); border: 1px solid var(--border-soft); border-radius: 8px; box-shadow: 0 10px 28px var(--shadow);
   font-size: 13px; font-weight: 400; cursor: default;
 }
@@ -682,10 +690,10 @@ body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--t
    diagrams' (staff, circle, piano, velocity), float over the panel, seen when the pointer or the
    keyboard is on it: the drawing takes the whole panel. Panels whose text or controls start at
    the top keep theirs in place, where a floating one would cover them */
-:is(.module-chord, .module-staff, .module-cof, .module-piano, .module-iso, .module-velocity) .module-header {
+:is([data-panel="chord"], [data-panel="staff"], [data-panel="cof"], [data-panel="piano"], [data-panel="iso"], [data-panel="velocity"])[data-tsl-widget] > .tsl-header {
   position: absolute; top: 0; left: 0; right: 0; z-index: 1; opacity: 0; transition: opacity .15s; background: var(--surface-2);
 }
-:is(.module-chord, .module-staff, .module-cof, .module-piano, .module-iso, .module-velocity):is(:hover, :focus-within, .module-moving, .module-menu-open) .module-header { opacity: 1; }
+:is([data-panel="chord"], [data-panel="staff"], [data-panel="cof"], [data-panel="piano"], [data-panel="iso"], [data-panel="velocity"])[data-tsl-widget]:is(:hover, :focus-within, .module-menu-open) > .tsl-header { opacity: 1; }
 .module-chord .module-body { justify-content: center; padding: 10px 24px; }
 .module-chord .chord-name-badge, .module-chord .chord-head-name { font-size: clamp(26px, 52cqh, 40vh); }
 .module-chord .chord-notes { font-size: clamp(13px, 14cqh, 5vh); }
@@ -706,13 +714,13 @@ body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--t
    the fingers. Text that does not fit scrolls inside its panel. The chord, first on the page,
    pushes nothing: as tall as its name */
 @media (max-width: 720px) {
-  .grid { display: flex; flex-direction: column; }
-  .module { height: calc(var(--h) * 30px + (var(--h) - 1) * 10px); flex-shrink: 0; }
-  .module-chord { height: auto; min-height: calc(var(--h) * 30px + (var(--h) - 1) * 10px); }
+  .tsl-board[data-tsl-stacked] { display: flex; flex-direction: column; }
+  .tsl-board[data-tsl-stacked] > .tsl-group:not([data-tsl-gone]) { height: calc((var(--tsl-rows) * 30px + (var(--tsl-rows) - 1) * 10px) * var(--zoom, 1)); flex-shrink: 0; }
+  .tsl-board[data-tsl-stacked] > .tsl-group[data-panel="chord"] { height: auto; min-height: calc((var(--tsl-rows) * 30px + (var(--tsl-rows) - 1) * 10px) * var(--zoom, 1)); }
   .module-chord .module-body { container-type: inline-size; }
   .module-chord .chord-name-badge, .module-chord .chord-head-name { font-size: 44px; }
   .module-chord .chord-notes { font-size: 15px; }
-  .grid .module-history .history-strip { font-size: 13px; }
+  .module-history .history-strip { font-size: 13px; }
   #key-container :is(.key-main, .key-parallel) { min-width: 0; max-width: 100%; }
   #key-container .key-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.2em; }
   #key-container .key-cell { min-width: 0; }
@@ -720,7 +728,9 @@ body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--t
   #key-container { justify-content: stretch; }
   #key-container .key-main { width: 100%; }
   #key-container .key-mode-row { flex-wrap: wrap; }
-  :is(.module-chord, .module-staff, .module-cof, .module-piano, .module-iso, .module-velocity) .module-header { opacity: 1; position: static; }
+  :is([data-panel="chord"], [data-panel="staff"], [data-panel="cof"], [data-panel="piano"], [data-panel="iso"], [data-panel="velocity"])[data-tsl-widget] > .tsl-header { opacity: 1; position: static; }
+  .tsl-widget-handle { display: none; }
+  .tsl-group[data-tsl-widget] > .tsl-header { padding-left: 14px; cursor: default; }
   .toolbar { padding: 8px 10px; flex-wrap: wrap; gap: 6px 8px; }
   .brand-name, .status-sub, .tb-kbd { display: none; }
   .tb-search { order: 10; flex: 1 1 100%; margin: 0; }
@@ -762,23 +772,22 @@ body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--t
   .pop-sheet .layout-module input:checked { background: var(--accent); }
   .pop-sheet .layout-module input:checked::before { transform: translateX(16px); background: var(--on-accent); }
   :is(.module-analysis, .module-explain, .module-key, .module-progressions, .module-ear, .module-history, .module-song) .module-body { container-type: inline-size; }
-  .module-header { cursor: default; }
-  .module-resize { display: none; }
 }
 
 /* Presentation: the layout alone, its rows filling the window (view/presentation.ts) */
-body.presenting { overflow: hidden; }
-body.presenting .toolbar, body.presenting #midi-banner, body.presenting .module-header,
-body.presenting .module-resize, body.presenting .module-menu, body.presenting .guitar-chrome,
-body.presenting .chord-head-alts { display: none !important; }
-body.presenting .grid { height: calc(100vh / var(--zoom, 1)); }
+body.presenting .toolbar, body.presenting #midi-banner, body.presenting .tsl-header, body.presenting .tabbar,
+body.presenting .tsl-widget-resize, body.presenting .module-menu, body.presenting .guitar-chrome,
+body.presenting .chord-head-alts, body.presenting .tsl-reopen { display: none !important; }
+body.presenting .work-main { padding-bottom: 0; }
+body.presenting .tsl-board { overflow: hidden; }
 /* A layout too tall to fill the window with readable rows: its own sizes, scrolled */
-body.presenting.presenting-scroll { overflow: auto; }
-body.presenting.presenting-scroll .grid { height: auto; }
+body.presenting.presenting-scroll .tsl-board { overflow: auto; }
 /* A layout window (OBS): its panels on the windows' background, keyed out around them */
 html:has(> body.layout-window), body.layout-window { background: var(--window-bg); }
 /* Clear panels: keyed out with the background; text and drawings keep a dark glow to read over video */
-body.layout-window.panels-clear .module { background: transparent; text-shadow: 0 0 3px var(--glow); }
+body.layout-window .tsl-dock { --tsl-bg: transparent; background: transparent; }
+body.layout-window.panels-clear .tsl-group { background: transparent; }
+body.layout-window.panels-clear .module { text-shadow: 0 0 3px var(--glow); }
 body.layout-window.panels-clear .module svg { filter: drop-shadow(0 0 1px var(--glow)); }
 
 /* ─── Panels ──────────────────────────────────────────────────── */
@@ -1497,7 +1506,7 @@ body.presenting .explain-links { display: none; }
 .tuner-detail { text-align: center; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 
 /* Accessibility: what the keyboard is on, and text only a screen reader reads */
-:where(button, select, input, [role="button"], .module-header, [tabindex]):focus-visible {
+:where(button, select, input, [role="button"], [tabindex]):focus-visible {
   outline: 2px solid var(--cursor);
   outline-offset: 1px;
 }
@@ -1513,8 +1522,8 @@ body { touch-action: manipulation; }
 @media (pointer: coarse) {
   .ctrl-btn, .mode-btn, .size-ctrl-btn, .guitar-nav, .ear-answer, .ctrl-select, .module-close, .module-more, .menu-step { min-height: 36px; min-width: 36px; }
   .menu-item { min-height: 40px; }
-  .module-resize { width: 24px; height: 24px; opacity: 1; }
-  :is(.module-chord, .module-staff, .module-cof, .module-piano, .module-iso, .module-velocity) .module-header { opacity: 1; }
+  .tsl-widget-resize, .tsl-widget-handle { opacity: 1; }
+  :is([data-panel="chord"], [data-panel="staff"], [data-panel="cof"], [data-panel="piano"], [data-panel="iso"], [data-panel="velocity"])[data-tsl-widget] > .tsl-header { opacity: 1; }
   .history-chip, .prog-chip { min-height: 40px; }
 }
 

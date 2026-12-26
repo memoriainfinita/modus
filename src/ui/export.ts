@@ -1,6 +1,8 @@
 // Export of a diagram on screen as an SVG or PNG file, transparent background. The SVG is
 // copied with the colours it inherits written in (abcjs draws in currentColor).
 
+import { queryAll } from './windows'
+
 export type ExportTarget = 'staff' | 'cof' | 'guitar' | 'piano' | 'iso'
 
 const CONTAINERS: Record<ExportTarget, string> = {
@@ -15,7 +17,7 @@ const PAD = 4   // drawing units around the content: strokes reach past getBBox
  * scales with a CSS transform, so the crop comes from the content, not the element.
  */
 export function diagramSvg(target: ExportTarget): { svg: string; width: number; height: number } | null {
-  const source = document.querySelector<SVGSVGElement>(`${CONTAINERS[target]} svg`)
+  const source = queryAll<SVGSVGElement>(`${CONTAINERS[target]} svg`)[0]
   if (!source) return null
   const bb = source.getBBox()
   if (!bb.width || !bb.height) return null

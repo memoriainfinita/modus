@@ -2,8 +2,7 @@
 // headers or controls, its rows stretched to fill the window (full screen when the browser
 // allows it). The Class preset is made for it. MIDI, audio and shortcuts keep working.
 
-import { currentGrid, onLayoutChange, refreshLayout } from '../ui/layout'
-import { gridRows } from '../layout/grid'
+import { boardRows, onLayoutChange, updateFit, zoom } from '../ui/dock'
 
 let presenting = false
 let onClose: () => void = () => {}
@@ -20,18 +19,19 @@ const MIN_ROW = 12
  * being squeezed past what the window shows.
  */
 function fitRows() {
-  const gridEl = document.getElementById('grid')
-  if (!gridEl) return
+  const board = document.querySelector<HTMLElement>('#dock .tsl-board')
+  const root = document.documentElement
   const scrolls = (on: boolean) => document.body.classList.toggle('presenting-scroll', on)
-  if (!presenting) { gridEl.style.removeProperty('--row'); scrolls(false); return }
-  const cs = getComputedStyle(gridEl)
-  const rows = Math.max(1, gridRows(currentGrid()))
+  if (!presenting || !board) { root.style.removeProperty('--row'); scrolls(false); return }
+  const cs = getComputedStyle(board)
+  const rows = Math.max(1, boardRows())
   const gap = parseFloat(cs.rowGap) || 0
   const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)
-  const row = (window.innerHeight - pad - gap * (rows - 1)) / rows
+  // The board is measured in the window's pixels; --row is before the interface size
+  const row = (window.innerHeight - pad - gap * (rows - 1)) / rows / zoom()
   scrolls(row < MIN_ROW)
-  if (row < MIN_ROW) gridEl.style.removeProperty('--row')
-  else gridEl.style.setProperty('--row', `${row}px`)
+  if (row < MIN_ROW) root.style.removeProperty('--row')
+  else root.style.setProperty('--row', `${row}px`)
 }
 
 onLayoutChange(fitRows)
@@ -43,7 +43,7 @@ export function openPresentation(close: () => void) {
   presenting = true
   onClose = close
   document.body.classList.add('presenting')
-  refreshLayout()   // the layout at its own sizes, not fitted to content
+  updateFit()   // the layout at its own sizes, not fitted to content
   fitRows()
   document.addEventListener('fullscreenchange', onFullscreenChange)
   // Full screen needs the click or key that opened it; refused, the page still fills the window.
@@ -54,7 +54,7 @@ export function closePresentation() {
   if (!presenting) return
   presenting = false
   document.body.classList.remove('presenting')
-  refreshLayout()
+  updateFit()
   fitRows()
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {})

@@ -3,6 +3,7 @@
 // Tab sustain. Keys are read by physical position (event.code), so the layout works on
 // any keyboard language (the Spanish Ñ is the E above). M toggles it.
 
+import { forEachDocument } from '../ui/windows'
 import { keyDown, keyUp, setPedal } from './midi'
 
 // Semitones above the C of the current octave, by physical key
@@ -43,9 +44,11 @@ export function toggleComputerKeyboard(on = !enabled) {
   onChange()
 }
 
-function isTyping(t: EventTarget | null): boolean {
-  return t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement
-    || (t instanceof HTMLElement && t.isContentEditable)
+// By what it is, not by its class: an element of another window has that window's classes. The dock's
+// menus take letters too, to look for an entry
+function isTyping(target: EventTarget | null): boolean {
+  const t = target as HTMLElement | null
+  return !!t?.closest && (!!t.closest('input, textarea, select, .tsl-dock [role="menu"], .tsl-dock dialog') || t.isContentEditable)
 }
 
 /**
@@ -53,35 +56,37 @@ function isTyping(t: EventTarget | null): boolean {
  * (H, A, S, C would otherwise toggle modes or clear history).
  */
 export function wireComputerKeyboard() {
-  document.addEventListener('keydown', e => {
-    if (!enabled || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return
-    const offset = NOTE_OFFSET[e.code]
-    const consume = () => { e.preventDefault(); e.stopImmediatePropagation() }
-    if (offset !== undefined) {
-      consume()
-      if (e.repeat || sounding.has(e.code)) return
-      const note = baseC + offset
-      sounding.set(e.code, note)
-      keyDown(note, velocity)
-      return
-    }
-    switch (e.code) {
-      case 'KeyZ': consume(); baseC = Math.max(MIN_C, baseC - 12); onChange(); break
-      case 'KeyX': consume(); baseC = Math.min(MAX_C, baseC + 12); onChange(); break
-      case 'KeyC': consume(); velocity = Math.max(1, velocity - VELOCITY_STEP); onChange(); break
-      case 'KeyV': consume(); velocity = Math.min(127, velocity + VELOCITY_STEP); onChange(); break
-      case 'Tab': consume(); if (!e.repeat) setPedal(true); break
-      case 'KeyM': case 'Escape': consume(); toggleComputerKeyboard(false); break
-    }
-  }, true)
+  forEachDocument(doc => {
+    doc.addEventListener('keydown', e => {
+      if (!enabled || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return
+      const offset = NOTE_OFFSET[e.code]
+      const consume = () => { e.preventDefault(); e.stopImmediatePropagation() }
+      if (offset !== undefined) {
+        consume()
+        if (e.repeat || sounding.has(e.code)) return
+        const note = baseC + offset
+        sounding.set(e.code, note)
+        keyDown(note, velocity)
+        return
+      }
+      switch (e.code) {
+        case 'KeyZ': consume(); baseC = Math.max(MIN_C, baseC - 12); onChange(); break
+        case 'KeyX': consume(); baseC = Math.min(MAX_C, baseC + 12); onChange(); break
+        case 'KeyC': consume(); velocity = Math.max(1, velocity - VELOCITY_STEP); onChange(); break
+        case 'KeyV': consume(); velocity = Math.min(127, velocity + VELOCITY_STEP); onChange(); break
+        case 'Tab': consume(); if (!e.repeat) setPedal(true); break
+        case 'KeyM': case 'Escape': consume(); toggleComputerKeyboard(false); break
+      }
+    }, true)
 
-  document.addEventListener('keyup', e => {
-    if (!enabled) return
-    const note = sounding.get(e.code)
-    if (note !== undefined) { sounding.delete(e.code); keyUp(note); e.stopImmediatePropagation(); return }
-    if (e.code === 'Tab') setPedal(false)
-  }, true)
+    doc.addEventListener('keyup', e => {
+      if (!enabled) return
+      const note = sounding.get(e.code)
+      if (note !== undefined) { sounding.delete(e.code); keyUp(note); e.stopImmediatePropagation(); return }
+      if (e.code === 'Tab') setPedal(false)
+    }, true)
 
-  // A key released while the window has no focus never sends keyup: let nothing hang.
-  window.addEventListener('blur', () => { if (enabled) releaseAll() })
+    // A key released while the window has no focus never sends keyup: let nothing hang.
+    doc.defaultView!.addEventListener('blur', () => { if (enabled) releaseAll() })
+  })
 }

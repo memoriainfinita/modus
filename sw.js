@@ -6,7 +6,7 @@
 const CACHE = 'modus-v1'
 const SHELL = [
   './', 'index.html', 'dist/app.js', 'dist/app.css', 'manifest.webmanifest',
-  'vendor/umt.js', 'vendor/notae.js', 'vendor/abcjs-basic-min.js', 'vendor/soundfont-player.min.js',
+  'vendor/umt.js', 'vendor/notae.js', 'vendor/tessellae.js', 'vendor/tessellae.css', 'vendor/abcjs-basic-min.js', 'vendor/soundfont-player.min.js',
   'vendor/soundfonts/FluidR3_GM/acoustic_grand_piano-mp3.js', 'icons/icon.svg', 'icons/icon-192.png',
 ]
 const SAMPLE_HOST = 'https://gleitz.github.io/'

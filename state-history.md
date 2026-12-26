@@ -2,6 +2,10 @@
 
 What left `state.md`. Most recent first.
 
+### 2026-12-26 — The panels on tessellae
+
+The grid made for Modus (moving, resizing, fitting to content, two columns on a tablet) gives way to tessellae's board, with the same cells and the same look. New: a panel floats or goes to a window of its own and keeps working there; undo, redo, lock and files for layouts; moving by steps without dragging. Each layout keeps what is changed in it, and Reset brings it back. The bar stays while the board scrolls. Layouts stored before are converted on opening and their keys left as they were. tessellae got `compact: 'flow'`, `fit`, two columns, its stacking width and `openPanelMenu` for this. Of 400 random moves compared with the old grid, 351 end in the same cells: in the others, a panel that the old grid let past the one above it now stays below. CSS zoom around the dock displaced what was dragged, so the interface size went from the page to each panel.
+
 ### 2026-12-25 — Audit of the published app: 17 findings, all fixed
 
 Lost work: six preferences back to their default on reload; Undo took back what was done after the removal; two tabs wrote over each other's song; a full storage lost changes in silence and a blocked one left the page blank; a section written as text lost its empty bars; Esc kept an edited chord in Chrome. Theory: transposing left Cb, E#, B# and Fb where they were. Input: a controller unplugged with a chord held left it on; the mode was not kept without Web MIDI. Layouts: deleting one or saving over it had no Undo. Added: songs to a file and back. Also controls under 24 px, 13 unused strings and 6 unused functions, the versions in the docs, the development dependencies (`pnpm audit` clean) and UMT `v0.13.0`. Moving the panels to tessellae was looked at and left for a design of its own: it lacks a panel fitted to its content and two columns on a tablet.

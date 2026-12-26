@@ -66,7 +66,7 @@ Each field can be toggled individually. Font scale adjustable with +/−.
 
 ### Panels and layouts
 
-Every element is a panel on a grid: drag it by its title, resize it from its corner, hide it with ×; it snaps to the grid and the others make room. Diagrams fill their panel. The ▦ menu has ready-made layouts (Standard, Study, Class, Transcription, Recording), layouts you save under a name, and a box per panel to show or hide it, under Harmony, Practice and Tools (metronome, tuner and player). On a phone the panels stack in one column.
+Every element is a panel on a grid: drag it by its title, resize it from its corner, hide it with ×; it snaps to the grid and the others make room. Diagrams fill their panel. A panel can also float over the page or go to a window of its own and keep working there, for a second screen (**Move and window…** in its ⋯ menu). The ▦ menu has ready-made layouts (Standard, Study, Class, Transcription, Recording), layouts you save under a name, and a box per panel to show or hide it, under Harmony, Practice and Tools (metronome, tuner and player). On a phone the panels stack in one column.
 
 - **Chord** — the name, its notes and the alternative readings; it grows with its panel
 - **Staff** (abcjs) — grand staff (treble and bass, split at middle C), or treble or bass alone; key signature follows the active key; ⇠ writes the previous chord before it, faded, to see the voices move (on the piano it marks the previous keys with a dot)
@@ -139,7 +139,8 @@ Modus is part of the **[memoriainfinita](https://github.com/memoriainfinita)** o
 
 - **[UMT](https://github.com/memoriainfinita/UMT)** — Universal Music Theory library. Powers all harmonic analysis in Modus.
 - **[notae](https://github.com/memoriainfinita/notae)** — SVG diagram renderer for instruments. Renders piano, guitar, and fretboard diagrams.
-- **Modus** — the first app built on both. It ships UMT and notae with it (`vendor/`), pinned.
+- **[tessellae](https://github.com/memoriainfinita/tessellae)** — panels on a board, in floating windows and in windows of their own, with saved layouts.
+- **Modus** — the first app built on UMT and notae. It ships the three with it (`vendor/`), pinned.
 
 All three projects are independent, GPL-3.0, and built for the music community — not for profit.
 
@@ -154,6 +155,7 @@ Modus's own spec is in [`docs/spec.md`](docs/spec.md) and its contract with UMT 
 | App | TypeScript → esbuild → `dist/app.js` |
 | Theory | [UMT](https://github.com/memoriainfinita/UMT) v0.13.0, served with the app (`vendor/`) |
 | Diagrams | [notae](https://github.com/memoriainfinita/notae) v0.3.0, served with the app |
+| Panels | [tessellae](https://github.com/memoriainfinita/tessellae) v0.3.0, served with the app |
 | Staff | abcjs 6.7.1, served with the app |
 | Chords from audio | Spotify's Basic Pitch 1.0.1 (TensorFlow.js) in a Web Worker, model served with the app; pitch by YIN |
 | MIDI | Web MIDI API (Chrome, Edge, Firefox — Firefox asks for MIDI permission per site) |
@@ -188,7 +190,7 @@ The first visit opens a guided tour of the page; the ? panel lists the keys and 
 
 On a phone or tablet the panels stack in one column and the piano takes several fingers at once; a long press removes a history chip.
 
-Everything works from the keyboard (Tab, Enter, Space; arrows on a panel title move it) and with a screen reader, which hears each chord with its degree and function.
+Everything works from the keyboard (Tab, Enter, Space; F6 goes from panel to panel; Enter on a panel's handle and the arrows move it) and with a screen reader, which hears each chord with its degree and function.
 
 Once opened, the app works offline (a service worker keeps it), and the browser offers to install it as an app. The piano plays offline from the first visit; another instrument plays offline once it has been played online.
 
@@ -206,7 +208,7 @@ pnpm test:e2e:midi    # real Web MIDI in Chrome and Firefox through loopMIDI ("l
                       # Firefox: pnpm exec playwright-core install firefox)
 ```
 
-UMT and notae are served from `vendor/`, pinned in `scripts/vendor.mjs`: UMT to a release tag (same as `package.json`), notae to a release tag too. Bump deliberately after a release of either library, then `pnpm vendor` and the tests. The e2e walk needs network only for the instruments other than the piano.
+UMT, notae and tessellae are served from `vendor/`, pinned in `scripts/vendor.mjs` to a release tag each (UMT's, the same as `package.json`). `TESSELLAE_DIR=<folder> pnpm vendor` takes tessellae's files from a folder, to try a version with no tag. Bump deliberately after a release of either library, then `pnpm vendor` and the tests. The e2e walk needs network only for the instruments other than the piano.
 
 CI (`.github/workflows/ci.yml`) typechecks, runs the unit tests and the build, runs the browser walk (`pnpm test:e2e`, in the runner's Chrome), and on `main`, when all pass, publishes the app to GitHub Pages. The real Web MIDI run (`test:e2e:midi`) stays on a machine with loopMIDI.
 
@@ -278,10 +280,13 @@ src/
     en.ts, es.ts          interface strings, one table per language
     instruments.ts        the soundfont's instruments by name, in English and Spanish
   layout/
-    grid.ts               panels on a 12-column grid: snap, push down, close up
+    dock.ts               the panels and layouts as tessellae takes them; layouts stored before it, converted
+    grid.ts               the 12-column grid the layouts are written in
     presets.ts            the panels and the ready-made layouts
   ui/
-    layout.ts             the bar, panels on the grid, dragging and resizing, the ▦ menu
+    layout.ts             the bar, the panels' contents and ⋯ menus, the ▦ menu
+    dock.ts               the panels on tessellae's board: headers, layouts, storage
+    windows.ts            finding and listening to what is on a panel in a window of its own
     popover.ts            the menus of the bar: one open at a time, next to its button
     commands.ts           the bar's field: a chord to play, or an order found by its name
     fit.ts                an SVG scaled to its panel
@@ -306,7 +311,7 @@ tests/
 scripts/
   vendor.mjs          copies the pinned libraries and the piano into vendor/
   bench/              chords-from-audio bench and the guitar takes (pnpm bench:audio)
-vendor/               UMT, notae, abcjs, soundfont-player, the piano and Basic Pitch's model, served with the app
+vendor/               UMT, notae, tessellae, abcjs, soundfont-player, the piano and Basic Pitch's model, served with the app
 dist/                 the built app, tracked
 index.html, sw.js, manifest.webmanifest, icons/   the page, its service worker and install files
 .github/workflows/    CI and the Pages deploy

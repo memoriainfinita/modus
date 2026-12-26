@@ -2,6 +2,7 @@
 // written in the key, bar by bar, with their numerals and cadences, and a sentence on what
 // each one is. A chord plays and shows on a click; ▶ walks the whole progression.
 
+import { byId, queryAll } from './windows'
 import { analyzeChordProgression } from '../detector/analyzer'
 import { normalizeKey } from '../theory/keys'
 import { tryUMT } from '../theory/chord'
@@ -93,8 +94,8 @@ export function stopProgression() {
   if (timer) clearTimeout(timer)
   timer = null
   playing = -1
-  document.querySelectorAll('.prog-chip.playing').forEach(c => c.classList.remove('playing'))
-  const btn = document.getElementById('prog-play')
+  queryAll('.prog-chip.playing').forEach(c => c.classList.remove('playing'))
+  const btn = byId('prog-play')
   if (btn) { btn.textContent = '▶'; btn.title = t('prog.play.title') }
 }
 
@@ -107,7 +108,7 @@ export function showProgression(id: string, play: boolean): boolean {
   current = id as ProgressionId
   save('progression', current)
   renderProgressions(view.container, view.analysisKey, view.handlers)
-  if (play) document.getElementById('prog-play')?.click()
+  if (play) byId('prog-play')?.click()
   return true
 }
 

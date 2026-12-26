@@ -1,3 +1,4 @@
+import { byId } from '../ui/windows'
 import type { DetectionResult, HarmonicAnalysis, NoteSetAnalysis, SlashReading } from '../types'
 import { escapeHtml } from '../ui/html'
 import { t, noteLabel, chordLabel, cadenceLabel } from '../i18n/i18n'
@@ -54,7 +55,7 @@ function renderChordSummary(
   head: ChordHeadContext,
   onAltSelect: (index: number) => void
 ) {
-  const el = document.getElementById('chord-summary')
+  const el = byId('chord-summary')
   if (!el) return
   const notesOf = (names: string[]) => escapeHtml(names.map(n => noteLabel(n.replace(/(-?\d+)$/, ''))).join(' · '))
   if (!detection) { el.innerHTML = `<div class="chord-head chord-head-empty"><span>${escapeHtml(t('head.empty'))}</span><span class="chord-head-start">${escapeHtml(startText())}</span></div>`; return }
@@ -119,7 +120,7 @@ function renderChordSummary(
  * Called after each chord and whenever the panel changes size.
  */
 export function fitChordName() {
-  const el = document.getElementById('chord-summary')
+  const el = byId('chord-summary')
   const name = el?.querySelector<HTMLElement>('.chord-name-badge, .chord-head-name')
   if (!el || !name) return
   name.style.fontSize = ''
@@ -142,14 +143,14 @@ export function renderZone1Analysis(
   renderChordSummary(detection, analysis, head, onAltSelect)
   fitChordName()
 
-  const el = document.getElementById('analysis-content')
+  const el = byId('analysis-content')
   if (!el) return
 
   el.style.fontSize = scale + 'px'
   // At rest, one line instead of every field as a row of dashes
   if (!detection) { el.style.minHeight = ''; el.innerHTML = `<p class="analysis-empty">${escapeHtml(t('analysis.empty'))}</p>`; return }
   el.style.minHeight = ''
-  const colEl = document.getElementById('col-analysis')
+  const colEl = byId('col-analysis')
   if (colEl) { const w = Math.round(scale * 19) + 'px'; colEl.style.width = w; colEl.style.flex = `0 0 ${w}` }
 
   const row = (label: string, val: string) =>

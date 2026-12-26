@@ -1,5 +1,5 @@
 // The panels the page is made of, and the ready-made layouts. A layout is a grid of
-// panels (layout/grid.ts); a panel not in it is hidden.
+// panels (layout/grid.ts), handed to the dock (layout/dock.ts); a panel not in it is hidden.
 
 import type { Grid } from './grid'
 

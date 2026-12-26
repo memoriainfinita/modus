@@ -7,6 +7,7 @@
 // taller, a group a gap). Both carry the count sounding, large, and flash on the accents,
 // as metronome apps cue the beat for the eye. The trainer and the flash live in the ⋯ menu.
 
+import { byId } from '../ui/windows'
 import { escapeHtml } from '../ui/html'
 import { loadBool, loadChoice, loadJSON, save } from '../ui/storage'
 import { wirePopover, closePopover, isPopoverOpen } from '../ui/popover'
@@ -308,7 +309,7 @@ function wireModeMenu(pop: HTMLElement) {
 
 /** The trainer and the flash, in the panel's ⋯ menu (built with the layout). */
 function wireMenu() {
-  const menu = document.getElementById('menu-metronome')
+  const menu = byId('menu-metronome')
   if (!menu || menu.dataset.wired) return
   menu.dataset.wired = '1'
   const tr = getMetronome().trainer

@@ -167,7 +167,7 @@ export function renderCircleOfFifths(
   svg += '</svg>'
   // A segment played from the keyboard redraws the circle: the focus stays on the same segment
   const segments = () => [...container.querySelectorAll<SVGPathElement>('[data-chord]')]
-  const focused = segments().indexOf(document.activeElement as SVGPathElement)
+  const focused = segments().indexOf(container.ownerDocument.activeElement as SVGPathElement)
   container.innerHTML = svg
 
   segments().forEach(el => {

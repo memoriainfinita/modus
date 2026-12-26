@@ -1,3 +1,4 @@
+import { queryAll } from '../ui/windows'
 import type { Song, Section, Measure, SongChord, SectionColor } from '../types'
 import { playChord, playNoteNames } from '../audio/audio'
 import {
@@ -57,7 +58,7 @@ let _insertBeforeChordId: string | null = null  // null = append to end of measu
 
 function showNotice(msg: string, type: 'info' | 'warn' = 'info') {
   if (!_container) return
-  document.querySelectorAll('.song-notice').forEach(el => el.remove())
+  queryAll('.song-notice').forEach(el => el.remove())
   const div = document.createElement('div')
   div.className = `song-notice${type === 'warn' ? ' warn' : ''}`
   const span = document.createElement('span')
@@ -560,7 +561,7 @@ function buildSectionDOM(section: Section, h: SongEventHandlers, measureNums: Ma
 
 function openColorPicker(anchor: HTMLElement, section: Section) {
   const PRESET_COLORS: SectionColor[] = ['intro', 'verse', 'prechorus', 'chorus', 'bridge', 'outro', 'custom']
-  document.querySelector('.color-picker-popup')?.remove()
+  queryAll('.color-picker-popup').forEach(p => p.remove())
   const picker = el('div', 'color-picker-popup')
   PRESET_COLORS.forEach(c => {
     const dot = el('button', 'color-picker-dot')
@@ -573,10 +574,11 @@ function openColorPicker(anchor: HTMLElement, section: Section) {
   const rect = anchor.getBoundingClientRect()
   picker.style.top = `${rect.bottom + 4}px`
   picker.style.left = `${rect.left}px`
-  document.body.appendChild(picker)
+  const doc = anchor.ownerDocument   // the Song panel may be in a window of its own
+  doc.body.appendChild(picker)
   setTimeout(() => {
-    const close = (ev: MouseEvent) => { if (!picker.contains(ev.target as Node)) { picker.remove(); document.removeEventListener('click', close) } }
-    document.addEventListener('click', close)
+    const close = (ev: MouseEvent) => { if (!picker.contains(ev.target as Node)) { picker.remove(); doc.removeEventListener('click', close) } }
+    doc.addEventListener('click', close)
   }, 0)
 }
 

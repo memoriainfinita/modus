@@ -97,3 +97,62 @@ declare const Soundfont: {
     stop: () => void
   }>
 }
+
+// ─── tessellae: what MODUS uses of it (its packages have the whole types) ─────
+
+type TslCell = { col: number; row: number; cols: number; rows: number }
+type TslWidthClass = { id: string; max?: number; mobile?: boolean }
+type TslNode = { id: string; kind: string; parent: string | null; children?: readonly string[]; cells?: readonly TslCell[]; instance?: string; hidden?: boolean }
+type TslLayout = { id: string; name?: string; origin?: { factory: string; version: number }; touched?: boolean; locked?: boolean; nodes: Readonly<Record<string, TslNode>>; roots: readonly string[]; active: Readonly<Record<string, string>> }
+type TslDocument = { layouts: Readonly<Record<string, TslLayout>>; order: readonly string[]; instances: Readonly<Record<string, { type: string }>> } & Record<string, unknown>
+type TslState = { doc: TslDocument; view: { layout: string } }
+type TslPresentation = { id: string; edges?: boolean } & Record<string, unknown>
+type TslFactoryLayout = { id: string; name?: string | (() => string); version?: number; presentation?: string; main: unknown }
+type TslPanelContext = { host: HTMLElement; instance: string; signal: AbortSignal }
+type TslPanelHandle = { visible?: (on: boolean) => void; contentHeight?: () => number; dispose?: () => void }
+type TslPanelType = {
+  id: string; name: string | (() => string); single?: boolean; size?: { min?: number }
+  board?: { cols?: number; rows?: number; minCols?: number; minRows?: number; fit?: boolean }
+  create?: (ctx: TslPanelContext) => TslPanelHandle
+}
+type TslStorage = {
+  load: () => Promise<unknown>
+  save: (doc: TslDocument) => Promise<void>
+  update?: (change: (stored: unknown) => TslDocument) => Promise<void>
+  backup: (original: unknown, reason: string) => Promise<void>
+  watch?: (changed: () => void) => () => void
+}
+type TslCommand = { type: string } & Record<string, unknown>
+type TslDock = {
+  readonly state: TslState
+  readonly ready: Promise<{ ok: boolean }>
+  dispatch: (c: TslCommand) => { status: 'applied' | 'rejected' | 'pending'; reason?: string }
+  subscribe: (f: (now: TslState, before: TslState) => void) => () => void
+  layoutName: (id: string) => string | undefined
+  exportDocument: () => TslDocument
+  dispose: () => void
+}
+type TslMounted = {
+  openLayoutMenu: (anchor: HTMLElement) => void
+  openPanelMenu: (anchor: HTMLElement, instance: string) => void
+  setBoardFit: (on: boolean) => void
+  flush: () => void
+  dispose: () => void
+}
+
+declare const tessellae: {
+  build: { board: (options: { columns?: number; rowHeight?: number; compact?: boolean | 'flow' }, ...widgets: [TslCell, string][]) => unknown }
+  boardPresentation: TslPresentation
+  createDock: (options: {
+    types: TslPanelType[]; layouts: TslFactoryLayout[]; widths?: readonly TslWidthClass[]; presentations?: TslPresentation[]
+    storage?: TslStorage; prefs?: { resize?: 'live' | 'release'; closedWindow?: 'float' | 'place' }
+  }) => TslDock
+  mountDock: (dock: TslDock, container: HTMLElement, options?: {
+    lang?: string; messages?: unknown; exportName?: string; hiddenPrefs?: string[]
+    board?: { readonly stackBelow?: number; readonly twoColumnsBelow?: number }
+    headerActions?: (group: string, slot: HTMLElement) => (() => void) | void
+    windowSetup?: (win: Window) => (() => void) | void
+    onError?: (error: unknown) => void
+  }) => TslMounted
+  es: unknown
+}
